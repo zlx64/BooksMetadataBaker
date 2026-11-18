@@ -3,6 +3,7 @@ using BooksMetadataBaker.Services;
 using BooksMetadataBaker.Services.Abstract;
 using BooksMetadataBaker.Services.Comic;
 using BooksMetadataBaker.Services.Types;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -15,7 +16,7 @@ public class ServerFileProcessingTests
     {
         private readonly Dictionary<string, string> data;
         public FixedMetadataService(Dictionary<string, string> data) => this.data = data;
-        public Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, string? volumeToken = null, CancellationToken ct = default)
+        public Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, CancellationToken ct = default)
             => Task.FromResult(new Dictionary<string, string>(data, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -64,6 +65,7 @@ public class ServerFileProcessingTests
             config,
             new FixedMetadataService(new Dictionary<string, string> { ["Title"] = "T" }),
             ebook, comic, kavita,
+            new MemoryCache(new MemoryCacheOptions()),
             NullLogger<UploadProcessingService>.Instance);
     }
 
@@ -242,6 +244,37 @@ public class ServerFileProcessingTests
             // Ebooks are saved inside the title folder: <root>/<TypeFolder>/<Title>/<Title>.pdf
             Assert.True(File.Exists(Path.Combine(root, "Novel", "My Book", "My Book.pdf")));
             Assert.True(File.Exists(src));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(incoming, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("My Book 2.pdf", "My Book - Volume 2.pdf")]      // bare trailing number -> volume
+    [InlineData("My Book v3.epub", "My Book - Volume 3.epub")]   // explicit volume marker
+    [InlineData("My Book Vol. 10.pdf", "My Book - Volume 10.pdf")]
+    [InlineData("My Book 1984.pdf", "My Book.pdf")]              // 4-digit year: not a volume
+    [InlineData("Dune 2 Part One.pdf", "My Book.pdf")]           // non-trailing number: not a volume
+    public async Task ProcessServerFile_EbookNumberingFollowsParserRules(string sourceName, string savedName)
+    {
+        var root = CreateTempDir();
+        var incoming = CreateTempDir();
+        try
+        {
+            var src = Path.Combine(incoming, sourceName);
+            File.WriteAllBytes(src, Content);
+            var svc = CreateService(root, new RecordingEBookUpdater(), new StubComicUpdater(), new RecordingKavitaWriter());
+
+            var (result, _, _, error) = await svc.ProcessServerFileAsync(
+                new UploadRequest { Title = "My Book", Type = BookType.Book }, src, moveOriginals: false, CancellationToken.None);
+
+            Assert.Null(error);
+            Assert.True(result.Success);
+            Assert.True(File.Exists(Path.Combine(root, "Novel", "My Book", savedName)),
+                $"Expected {savedName}, got {result.File}");
         }
         finally
         {

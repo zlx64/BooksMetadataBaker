@@ -6,6 +6,7 @@ using BooksMetadataBaker.Services.Abstract;
 using BooksMetadataBaker.Services.Comic;
 using BooksMetadataBaker.Services.Types;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -65,7 +66,7 @@ public class UploadProcessingServiceTests
     {
         private readonly Dictionary<string, string> data;
         public FixedMetadataService(Dictionary<string, string> data) => this.data = data;
-        public Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, string? volumeToken = null, CancellationToken ct = default)
+        public Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, CancellationToken ct = default)
             => Task.FromResult(new Dictionary<string, string>(data, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -113,6 +114,7 @@ public class UploadProcessingServiceTests
             .Build();
         return new UploadProcessingService(
             config, new FixedMetadataService(meta), ebook, comic, kavita,
+            new MemoryCache(new MemoryCacheOptions()),
             NullLogger<UploadProcessingService>.Instance);
     }
 
@@ -194,15 +196,41 @@ public class UploadProcessingServiceTests
         Assert.Equal(Path.Combine(folder, "My Series - Volume 1.cbz"), path);
     }
 
+    [Theory]
+    [InlineData("My Series", "My Series v01.cbz", "My Series - Volume 1.cbz")]        // volume marker
+    [InlineData("My Series", "My Series c053.cbz", "My Series - Volume 53.cbz")]      // chapter-only -> volume name
+    [InlineData("My Series", "My Series.cbz", "Specials/My Series SP01.cbz")]         // no markers -> special
+    [InlineData("My Series", "My Series SP02.cbz", "Specials/My Series SP02.cbz")]    // explicit SP## is preserved
+    [InlineData("My Series", "My Series Special.cbz", "Specials/My Series SP01.cbz")] // unmarked: number assigned at save time
+    [InlineData("My Series", "art.zip", "Specials/My Series SP01.cbz")]               // title comes from the request
+    [InlineData("My Series", "My Series v1.zip", "My Series - Volume 1.cbz")]         // raw container -> Kavita extension
+    [InlineData("My Series", "My Series ch2.7z", "My Series - Volume 2.cb7")]
+    [InlineData("My Book", "My Book 2.pdf", "My Book - Volume 2.pdf")]                // ebook: trailing number -> volume
+    [InlineData("My Book", "My Book v3.epub", "My Book - Volume 3.epub")]             // ebook: volume marker
+    [InlineData("My Book", "My Book 1984.pdf", "My Book.pdf")]                        // ebook: year is not a volume
+    [InlineData("My Book", "My Book.pdf", "My Book.pdf")]                             // ebook: no number at all
+    public void PreviewSavedName_MatchesNamingRules(string title, string fileName, string expected)
+    {
+        Assert.Equal(expected, UploadProcessingService.PreviewSavedName(title, fileName, specialsSubfolder: true));
+    }
+
     [Fact]
-    public void GetArchiveSavePath_ChapterWithoutVolumeUsesChapterName()
+    public void PreviewSavedName_SpecialsSubfolderDisabled_NoPrefix()
+    {
+        Assert.Equal(
+            "My Series SP01.cbz",
+            UploadProcessingService.PreviewSavedName("My Series", "My Series.cbz", specialsSubfolder: false));
+    }
+
+    [Fact]
+    public void GetArchiveSavePath_ChapterWithoutVolumeDefaultsToVolumeName()
     {
         var folder = Path.Combine(BaseFolder, "My Series");
         var parsed = new ParsedComicFilename(null, "53", false, null, null);
 
         var path = UploadProcessingService.GetArchiveSavePath(folder, "My Series", ".cbz", parsed, true);
 
-        Assert.Equal(Path.Combine(folder, "My Series - Chapter 53.cbz"), path);
+        Assert.Equal(Path.Combine(folder, "My Series - Volume 53.cbz"), path);
     }
 
     [Fact]
@@ -227,7 +255,7 @@ public class UploadProcessingServiceTests
             folder, "My Series", ".cbz", new ParsedComicFilename(null, "034.5", false, null, null), true);
 
         Assert.Equal(Path.Combine(folder, "My Series - Volume 7.cbz"), volume);
-        Assert.Equal(Path.Combine(folder, "My Series - Chapter 34.5.cbz"), chapter);
+        Assert.Equal(Path.Combine(folder, "My Series - Volume 34.5.cbz"), chapter);
     }
 
     [Fact]
@@ -250,9 +278,29 @@ public class UploadProcessingServiceTests
     }
 
     [Fact]
+    public void GetArchiveSavePath_ExplicitSpNumberIsKept()
+    {
+        var folder = CreateTempDir();
+        try
+        {
+            // An explicit SP## marker wins over auto-numbering (re-uploading
+            // the same special replaces it, like a volume).
+            var parsed = new ParsedComicFilename(null, null, true, "2", null);
+
+            var path = UploadProcessingService.GetArchiveSavePath(folder, "My Series", ".cbz", parsed, true);
+
+            Assert.Equal(Path.Combine(folder, "Specials", "My Series SP02.cbz"), path);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void GetArchiveSavePath_SpecialNumberIncrementsAcrossTitleFolderAndSpecials()
     {
-        // D10: the SP scan covers the title folder and the Specials/ subfolder.
+        // The SP scan covers the title folder and the Specials/ subfolder.
         var folder = CreateTempDir();
         try
         {
@@ -497,7 +545,7 @@ public class UploadProcessingServiceTests
             Assert.Null(error);
             Assert.True(result.Success);
             Assert.Equal(EBookFormat.Cb7, result.Format);
-            Assert.True(File.Exists(Path.Combine(root, "Manga", "My Series", "My Series - Chapter 2.cb7")));
+            Assert.True(File.Exists(Path.Combine(root, "Manga", "My Series", "My Series - Volume 2.cb7")));
         }
         finally
         {

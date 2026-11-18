@@ -4,14 +4,14 @@ using BooksMetadataBaker.Services.Helpers;
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Merges metadata into a ComicInfoModel per the guide's precedence model (§1):
+/// Merges metadata into a ComicInfoModel by precedence:
 /// existing in-archive ComicInfo.xml (non-empty fields) &gt; fetched metadata
 /// &gt; filename-derived values &gt; fallback title. Only tags with known values
-/// are populated (§5: never fabricate).
+/// are populated (never fabricate).
 /// </summary>
 public static class ComicInfoMapper
 {
-    // §5 — recognized Format values that force Special status.
+    // Recognized Format values that force Special status.
     private static readonly HashSet<string> SpecialFormats = new(StringComparer.OrdinalIgnoreCase)
     {
         "Special", "Reference", "Director's Cut", "Box Set", "Box-Set", "Annual", "Anthology",
@@ -19,7 +19,7 @@ public static class ComicInfoMapper
         "Compendium", "Absolute", "Graphic Novel", "GN", "FCBD", "Giant Size"
     };
 
-    // ComicVine rating -> §5 ordered scale.
+    // ComicVine rating -> Kavita's ordered age-rating scale.
     private static readonly Dictionary<string, string> ComicVineRatings = new(StringComparer.OrdinalIgnoreCase)
     {
         ["E"] = "Everyone",
@@ -41,19 +41,23 @@ public static class ComicInfoMapper
         var meta = metadata ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var isComic = type is BookType.Comic;
 
-        // Series is required for grouping (§5); the fallback title guarantees presence.
+        // Series is required for Kavita grouping; the fallback title guarantees presence.
         m.Series = Choose(m.Series,
             MetadataHelpers.GetFirst(meta, fallbackTitle, "Title", "TitleEnglish", "TitleRomaji", "TitleNative"));
 
-        m.Volume = Choose(m.Volume, Get(meta, "ComicVolume"), parsed.Volume);
-        m.Number = Choose(m.Number, Get(meta, "IssueNumber"), parsed.Chapter);
+        // Volume-only model: a chapter-only file (no volume marker in the
+        // filename) carries its number as the volume — the file is saved as
+        // "<Title> - Volume N", so the embedded ComicInfo must agree. A parsed
+        // chapter still feeds Number when a real volume also exists
+        // (e.g. "v01 c05" -> Volume 1, Number 5).
+        m.Volume = Choose(m.Volume, Get(meta, "ComicVolume"), parsed.Volume, parsed.Chapter);
+        m.Number = Choose(m.Number, Get(meta, "IssueNumber"), parsed.HasVolume ? parsed.Chapter : null);
 
-        // Chapter/issue title — never a series title.
-        m.Title = Choose(m.Title,
-            isComic ? Get(meta, "IssueName") : null,
-            parsed.Chapter is not null ? $"Chapter {parsed.Chapter}" : null);
+        // Issue title — only a fetched issue name (comics); never a series
+        // title, and no fabricated "Chapter N" placeholder (volume-only model).
+        m.Title = Choose(m.Title, isComic ? Get(meta, "IssueName") : null);
 
-        // Total series length (manga: volumes, comic: issues) — not the owned count (§5).
+        // Total series length (manga: volumes, comic: issues) — not the owned count.
         m.Count = Choose(m.Count, isComic ? Get(meta, "IssueCount") : Get(meta, "Volumes"));
 
         m.Summary = Choose(m.Summary, Get(meta, "Description"));
@@ -109,7 +113,7 @@ public static class ComicInfoMapper
             return string.Equals(f, "ONE_SHOT", StringComparison.OrdinalIgnoreCase) ? "One Shot" : null;
         }
 
-        // ComicVine format — only values Kavita recognizes (§5).
+        // ComicVine format — only values Kavita recognizes.
         var cf = Get(meta, "ComicFormat");
         return cf is not null && SpecialFormats.Contains(cf) ? cf : null;
     }

@@ -742,7 +742,7 @@ label[type-opt]:focus-within, .file-main:focus-visible, .dropzone:focus-within {
 .fmt-cbr  { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }
 .fmt-cb7  { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
 .fmt-cbt  { color: var(--soft); border-color: color-mix(in srgb, var(--soft) 40%, transparent); background: var(--panel-soft); }
-/* Raw containers (P9): saved as their Kavita equivalent — hue matches the target
+/* Raw containers: saved as their Kavita equivalent — hue matches the target
    format, dashed border signals the conversion. */
 .fmt-zip  { color: var(--success); border-style: dashed; border-color: color-mix(in srgb, var(--success) 45%, transparent); background: color-mix(in srgb, var(--success) 14%, var(--input-bg)); }
 .fmt-rar  { color: var(--warn); border-style: dashed; border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }

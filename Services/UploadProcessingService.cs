@@ -1,9 +1,9 @@
 using System.Globalization;
-using System.Collections.Concurrent;
 using System.Text.Json;
 using BooksMetadataBaker.Services.Comic;
 using BooksMetadataBaker.Services.Helpers;
 using BooksMetadataBaker.Services.Types;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace BooksMetadataBaker.Services;
 
@@ -13,6 +13,7 @@ public class UploadProcessingService(
     IEBookMetadataUpdater metadataUpdater,
     IComicMetadataUpdater comicMetadataUpdater,
     IKavitaMetadataWriter kavitaWriter,
+    IMemoryCache cache,
     ILogger<UploadProcessingService> logger) : IUploadProcessingService
 {
     public Task<(EBookUploadProcessResult Result, IDictionary<string,string> Metadata, bool Cancelled, string? Error)> ProcessSingleAsync(UploadRequest info, IFormFile file, CancellationToken ct)
@@ -244,8 +245,9 @@ public class UploadProcessingService(
         var specialsSubfolder = !bool.TryParse(config["MangaComics:SpecialsSubfolder"], out var ss) || ss;
         var useCurlyBraceYear = bool.TryParse(config["MangaComics:UseCurlyBraceYear"], out var cby) && cby;
 
-        // D11: opt-in conversion of a trailing "(YYYY)" in the folder name to
-        // "{YYYY}" (guide §2 — parentheses are stripped by Kavita's parser).
+        // Opt-in conversion of a trailing "(YYYY)" in the folder name to
+        // "{YYYY}" (parentheses are stripped by Kavita's filename parser,
+        // braces are kept).
         // Archives only; the user-supplied title used for metadata lookup stays as-is.
         var folderTitle = isArchive && useCurlyBraceYear
             ? Regex.Replace(info.Title, @"\((\d{4})\)\s*$", "{$1}")
@@ -272,7 +274,7 @@ public class UploadProcessingService(
             return (CreateErrorResult("", $"Save path resolution failed: {ex.GetType().Name}: {ex.Message}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, ex.Message);
         }
         var saveDir = Path.GetDirectoryName(savePath)!;
-        var fileLock = GetFileLock(Path.GetFullPath(savePath));
+        var fileLock = FileLocks.For(Path.GetFullPath(savePath));
         try
         {
             await fileLock.WaitAsync(ct);
@@ -313,8 +315,7 @@ public class UploadProcessingService(
                 return (CreateErrorResult(Path.GetFileName(savePath), $"Save file failed: {ex.GetType().Name}: {ex.Message}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, ex.Message);
             }
 
-            var volumeToken = MetadataHelpers.ExtractVolumeToken(fileName);
-            var meta = await metadataService.FetchMetadataAsync(info.Title, info.Type, volumeToken, ct);
+            var meta = await metadataService.FetchMetadataAsync(info.Title, info.Type, ct);
             if (ct.IsCancellationRequested)
                 return (CreateCancelledResult(Path.GetFileName(savePath), format, meta), meta, true, null);
 
@@ -323,7 +324,7 @@ public class UploadProcessingService(
             {
                 if (isArchive)
                 {
-                    // Comic/manga pipeline (plan §4.7): ComicInfo.xml embedding only —
+                    // Comic/manga pipeline: ComicInfo.xml embedding only —
                     // no Calibre/Ghostscript. CBR without a RAR tool is a partial
                     // success: the file was saved and organized, embedding skipped.
                     // A verifiable multi-volume archive is split into one archive per
@@ -372,7 +373,7 @@ public class UploadProcessingService(
                         GhostscriptRan: false,
                         Format: finalFormat,
                         ComicInfoWritten: comicOk,
-                        PageCount: GetMetaPageCount(meta),
+                        PageCount: comicAttempt?.PageCount ?? GetMetaPageCount(meta),
                         SplitFiles: splitFileNames);
                     if (splitFileNames.Count > 0)
                         logger.LogInformation("Split {File} into {Count} volume archives in {Dir}", finalPath, splitFileNames.Count, saveDir);
@@ -424,7 +425,7 @@ public class UploadProcessingService(
         }
     }
 
-    // Raw archive containers map to their Kavita format (P9): a .zip of pages is
+    // Raw archive containers map to their Kavita format: a .zip of pages is
     // a .cbz, a .7z is a .cb7, a .rar is a .cbr, a .tar is a .cbt — same container
     // technology, so the file is saved under the Kavita extension and the existing
     // in-place ComicInfo embedding applies without recompression.
@@ -449,7 +450,7 @@ public class UploadProcessingService(
     private static EBookUploadProcessResult CreateCancelledResult(string fileName, EBookFormat format, IDictionary<string, string> meta) =>
         new(fileName, false, "Cancelled", 0, meta, false, false, false, format, false, 0, []);
 
-    private static bool IsWritableDirectory(string path)
+    private static bool ProbeWritableDirectory(string path)
     {
         try
         {
@@ -464,37 +465,90 @@ public class UploadProcessingService(
         }
     }
 
+    // Write-probing on every upload is wasteful (create + delete per file);
+    // positive results are cached briefly per directory. Failures are not
+    // cached — permissions may be fixed, and the probe is cheap on the rare
+    // error path.
+    private static readonly TimeSpan WritableCacheTtl = TimeSpan.FromMinutes(5);
+
+    private bool IsWritableDirectory(string path)
+    {
+        var key = "writable:" + path;
+        if (cache.TryGetValue(key, out bool cached) && cached)
+            return true;
+        if (!ProbeWritableDirectory(path))
+            return false;
+        cache.Set(key, true, WritableCacheTtl);
+        return true;
+    }
+
+    // Ebook save path reuses the comic filename parser so both pipelines apply
+    // the same rules: explicit volume markers (v/vol/tome/locale variants) win,
+    // a chapter marker or bare trailing number becomes the volume (volume-only
+    // model), and 4-digit years (1900-2099) are not numbers — "1984.pdf" stays
+    // "<Title>.pdf" instead of becoming "Volume 1984". A number that is not a
+    // trailing/marker number ("Dune 2 Part One.pdf") is ignored too.
     private static string GetUniqueEBookPath(string folder, string title, string originalFileName)
     {
-        var baseName = Path.GetFileNameWithoutExtension(originalFileName);
         var extension = Path.GetExtension(originalFileName);
-        var match = Regex.Match(baseName, @"\d+(?:\.\d+)?");
-        var newBaseName = match.Success ? BuildVolumeName(title, match.Value) : title;
-        var sanitized = Sanitize(newBaseName) + extension;
-        var path = Path.Combine(folder, sanitized);
-        return path;
+        var parsed = ComicFilenameParser.Parse(originalFileName);
+        var number = parsed.Volume ?? parsed.Chapter;
+        var newBaseName = number is not null ? BuildVolumeName(title, number) : title;
+        return Path.Combine(folder, Sanitize(newBaseName) + extension);
     }
 
     /// <summary>
-    /// Archive save path (plan §4.7, D5/D10): volume → `<Title> - Volume N.ext`;
-    /// chapter (no volume) → `<Title> - Chapter N.ext`; special → `<Title> SP##.ext`
-    /// inside `<Title>/Specials/` (or the title folder when the specials subfolder
-    /// is disabled). SP## = highest existing `<Title> SP\d+` file (title folder and
-    /// Specials/) plus one; the first special gets SP01. Creates the target
-    /// directory when needed. <paramref name="extension"/> is the *output*
-    /// (Kavita) extension — raw containers like .zip/.7z/.rar are saved under
-    /// their converted .cbz/.cb7/.cbr extension (P9).
+    /// Predicts the saved file name for an upload without touching the
+    /// filesystem (no directories created, no SP counter scan). Raw containers
+    /// (.zip/.7z/.rar/.tar) preview under their converted Kavita extension.
+    /// An explicit SP## marker is preserved; unmarked specials preview as
+    /// SP01 and get their real number at save time. Ebooks never become
+    /// specials — a numberless ebook is saved under the title alone.
+    /// Used by the UI's naming hint so the naming rules live only on the server.
+    /// </summary>
+    public static string PreviewSavedName(string title, string fileName, bool specialsSubfolder)
+    {
+        var format = DetectFormat(fileName);
+        var parsed = ComicFilenameParser.Parse(fileName);
+        var extension = format.IsArchive() ? format.ToExtension() : Path.GetExtension(fileName);
+        var number = parsed.Volume ?? parsed.Chapter;
+        if (number is not null)
+            return Sanitize(BuildVolumeName(title, number)) + extension;
+        if (!format.IsArchive())
+            return Sanitize(title) + extension;
+        var prefix = specialsSubfolder ? "Specials/" : string.Empty;
+        var sp = parsed.SpNumber is not null ? $" SP{parsed.SpNumber.PadLeft(2, '0')}" : " SP01";
+        return prefix + Sanitize(title) + sp + extension;
+    }
+
+    /// <summary>
+    /// Archive save path: volume → `<Title> - Volume N.ext`;
+    /// chapter (no volume) → `<Title> - Volume N.ext` (chapter-only files default
+    /// to volume naming — Kavita's manga parser groups them as volumes); special →
+    /// `<Title> SP##.ext` inside `<Title>/Specials/` (or the title folder when the
+    /// specials subfolder is disabled). SP## = highest existing `<Title> SP\d+` file
+    /// (title folder and Specials/) plus one; the first special gets SP01. Creates
+    /// the target directory when needed. <paramref name="extension"/> is the
+    /// *output* (Kavita) extension — raw containers like .zip/.7z/.rar are saved
+    /// under their converted .cbz/.cb7/.cbr extension.
     /// </summary>
     public static string GetArchiveSavePath(string folder, string title, string extension, ParsedComicFilename parsed, bool specialsSubfolder)
     {
         if (parsed.Volume is not null)
             return Path.Combine(folder, Sanitize(BuildVolumeName(title, parsed.Volume)) + extension);
         if (parsed.Chapter is not null)
-            return Path.Combine(folder, Sanitize(BuildChapterName(title, parsed.Chapter)) + extension);
+            return Path.Combine(folder, Sanitize(BuildVolumeName(title, parsed.Chapter)) + extension);
 
         var specialsDir = specialsSubfolder ? Path.Combine(folder, "Specials") : folder;
         Directory.CreateDirectory(specialsDir);
-        var sp = NextSpecialNumber(folder, specialsDir, title);
+        // An explicit SP## marker in the filename is kept (re-uploading the
+        // same special replaces it, exactly like a volume); unmarked specials
+        // get the next free number.
+        var sp = parsed.SpNumber is not null
+                 && int.TryParse(parsed.SpNumber, NumberStyles.Integer, CultureInfo.InvariantCulture, out var explicitSp)
+                 && explicitSp > 0
+            ? explicitSp
+            : NextSpecialNumber(folder, specialsDir, title);
         return Path.Combine(specialsDir, Sanitize($"{title} SP{sp:D2}") + extension);
     }
 
@@ -518,9 +572,6 @@ public class UploadProcessingService(
     private static string BuildVolumeName(string title, string numStr) =>
         $"{title} - Volume {NormalizeNumber(numStr)}";
 
-    private static string BuildChapterName(string title, string numStr) =>
-        $"{title} - Chapter {NormalizeNumber(numStr)}";
-
     private static string NormalizeNumber(string numStr)
     {
         if (numStr.Contains('.') && decimal.TryParse(numStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var dec))
@@ -536,10 +587,9 @@ public class UploadProcessingService(
         return meta.TryGetValue("PageCount", out var v) && int.TryParse(v, out var n) && n > 0 ? n : 0;
     }
 
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> FileLocks = new(StringComparer.OrdinalIgnoreCase);
-
-    private static SemaphoreSlim GetFileLock(string fullPath) =>
-        FileLocks.GetOrAdd(fullPath, _ => new SemaphoreSlim(1, 1));
+    // Fixed pool of semaphores: same path -> same lock (write races are still
+    // prevented), but the pool never grows with the number of unique paths.
+    private static readonly StripedLock FileLocks = new();
 
     /// <summary>
     /// Resolves a user-supplied title into a folder inside baseFolder, rejecting

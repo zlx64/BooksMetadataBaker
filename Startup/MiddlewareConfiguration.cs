@@ -1,5 +1,7 @@
 namespace BooksMetadataBaker.Startup;
 
+using Microsoft.AspNetCore.HttpOverrides;
+
 /// <summary>
 /// Configures the HTTP request pipeline.
 /// </summary>
@@ -10,6 +12,26 @@ public static class MiddlewareConfiguration
     /// </summary>
     public static WebApplication ConfigureMiddleware(this WebApplication app)
     {
+        // Behind a reverse proxy (nginx/Traefik/Caddy in front of the
+        // container), per-IP rate limiting would count the proxy as one
+        // client and throttle everyone together. Opt in via
+        // RateLimiting:TrustProxyHeaders to honor X-Forwarded-For /
+        // X-Forwarded-Proto. Disabled by default: with no proxy in front,
+        // trusting those headers would let clients spoof their IP and dodge
+        // the rate limit. Must run before anything that reads the client IP.
+        if (bool.TryParse(app.Configuration["RateLimiting:TrustProxyHeaders"], out var trustProxy) && trustProxy)
+        {
+            var forwarded = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+            };
+            // The loopback-only defaults don't cover Docker bridge networks —
+            // trust any proxy that can reach the app (opt-in above).
+            forwarded.KnownIPNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            app.UseForwardedHeaders(forwarded);
+        }
+
         // Outermost handler: log unhandled exceptions and never leak internals to clients
         app.Use(async (ctx, next) =>
         {

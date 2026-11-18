@@ -4,22 +4,22 @@ using BooksMetadataBaker.Services.Helpers;
 
 namespace BooksMetadataBaker.Services.Comic;
 
-    /// <summary>
-    /// Reads/writes ComicInfo.xml inside comic archives (guide §4.5, D8).
-    /// CBZ is handled in-process (entry order and stored/deflated flags preserved);
-    /// CBT via extract+rebuild (uniform, per plan); CB7 via 7-Zip; CBR via 7-Zip
-    /// (read) and WinRAR (write, optional). When an in-place write is impossible
-    /// (no RAR tool) or fails, <see cref="ConvertToCbzAsync"/> repackages the
-    /// archive as a .cbz with the metadata embedded so every supported type gets
-    /// a ComicInfo.xml.
-    /// </summary>
+/// <summary>
+/// Reads/writes ComicInfo.xml inside comic archives.
+/// CBZ is handled in-process (entry order and stored/deflated flags preserved);
+/// CBT via extract+rebuild; CB7 via 7-Zip; CBR via 7-Zip
+/// (read) and WinRAR (write, optional). When an in-place write is impossible
+/// (no RAR tool) or fails, <see cref="ConvertToCbzAsync"/> repackages the
+/// archive as a .cbz with the metadata embedded so every supported type gets
+/// a ComicInfo.xml.
+/// </summary>
 public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
 {
     private const int SevenZipTimeoutMs = 120_000;
 
     /// <summary>
     /// Marker error for the CBR-without-rar case: the archive is intact and the
-    /// upload can still succeed overall (plan §4.7) — only the embedding was
+    /// upload can still succeed overall — only the embedding was
     /// skipped. ComicMetadataUpdater maps this to its user-facing message.
     /// </summary>
     public const string RarToolUnavailableError = "RAR tool not available — ComicInfo.xml not embedded";
@@ -29,7 +29,7 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".tiff", ".tif", ".heic", ".heif"
     };
 
-    // Guide §6: root-level entries named exactly cover/!cover/folder are not pages.
+    // Root-level entries named exactly cover/!cover/folder are not pages.
     private static readonly HashSet<string> CoverBasenameExclusions = new(StringComparer.OrdinalIgnoreCase)
     {
         "cover", "!cover", "folder"
@@ -650,6 +650,14 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
 
             Directory.CreateDirectory(targetDir);
 
+            // Some zip writers (notably Windows PowerShell's Compress-Archive)
+            // store entries with '\' separators. On Windows the extractor turns
+            // those into folders; on Linux they extract as flat files with a
+            // literal '\' in the name, and the plan's volume folders never
+            // appear. Move them to their '/'-separated location. No-op on
+            // Windows ('\' cannot be part of a filename there).
+            NormalizeEntrySeparators(workDir);
+
             // 2. One .cbz per volume folder, each with its own root ComicInfo.xml.
             for (var i = 0; i < plan.Parts.Count; i++)
             {
@@ -720,6 +728,27 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
 
     private static StringComparison PathComparison() =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>
+    /// Moves extracted files whose names contain a literal '\' (zip entries
+    /// written by Windows tools that use '\' as the entry separator; on Linux
+    /// they extract as flat files) to their '/'-separated location, so
+    /// '/'-based folder prefixes from the split plan resolve. No-op on Windows.
+    /// </summary>
+    private static void NormalizeEntrySeparators(string workDir)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        foreach (var file in Directory.EnumerateFiles(workDir, "*", SearchOption.AllDirectories))
+        {
+            var name = Path.GetFileName(file);
+            if (!name.Contains('\\'))
+                continue;
+            var target = Path.Combine(workDir, name.Replace('\\', '/'));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Move(file, target, overwrite: true);
+        }
+    }
 
     // --- Helpers -------------------------------------------------------------
 

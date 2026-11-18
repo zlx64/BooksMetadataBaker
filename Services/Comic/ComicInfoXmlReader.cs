@@ -5,8 +5,8 @@ using System.Xml.Linq;
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Tolerant ComicInfo.xml parser (§1 precedence source 1). Unknown tags are
-/// ignored, empty elements count as absent, malformed XML yields null
+/// Tolerant ComicInfo.xml parser (highest-precedence metadata source). Unknown
+/// tags are ignored, empty elements count as absent, malformed XML yields null
 /// (treated as "no existing metadata").
 /// </summary>
 public static class ComicInfoXmlReader

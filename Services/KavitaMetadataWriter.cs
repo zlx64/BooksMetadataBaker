@@ -1,11 +1,13 @@
-using System.Collections.Concurrent;
 using BooksMetadataBaker.Services.Helpers;
 
 namespace BooksMetadataBaker.Services;
 
 public class KavitaMetadataWriter(ILogger<KavitaMetadataWriter> logger) : IKavitaMetadataWriter
 {
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> DirectoryLocks = new(StringComparer.OrdinalIgnoreCase);
+    // Fixed pool of semaphores: same directory -> same lock (series.json
+    // read-modify-write stays serialized), but the pool never grows with the
+    // number of distinct series folders.
+    private static readonly StripedLock DirectoryLocks = new();
 
     public async Task WriteAsync(string filePath, IDictionary<string, string> metadata, string fallbackTitle)
     {
@@ -47,7 +49,7 @@ public class KavitaMetadataWriter(ILogger<KavitaMetadataWriter> logger) : IKavit
             ["SourceUrl"] = metadata.TryGetValue("SourceUrl", out var su) ? su : null
         };
 
-        var lockObj = DirectoryLocks.GetOrAdd(dir, _ => new SemaphoreSlim(1, 1));
+        var lockObj = DirectoryLocks.For(dir);
         await lockObj.WaitAsync();
         try
         {

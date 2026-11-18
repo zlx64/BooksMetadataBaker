@@ -1,7 +1,7 @@
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Result of parsing a manga/comic archive filename per kavita-manga-comics-agent-guide.md §3.
+/// Result of parsing a manga/comic archive filename for volume/chapter/special markers.
 /// </summary>
 public sealed record ParsedComicFilename(
     string? Volume,

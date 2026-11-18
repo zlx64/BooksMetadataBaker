@@ -4,7 +4,7 @@ using BooksMetadataBaker.Services.Types;
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Comic/manga pipeline (plan §4.6): reads the existing in-archive
+/// Comic/manga pipeline: reads the existing in-archive
 /// ComicInfo.xml, merges fetched metadata with filename-derived values, and
 /// writes the merged ComicInfo.xml back into the archive. Single one-shot
 /// attempt — no repair pass, no Ghostscript, no ebook-meta.
@@ -17,7 +17,7 @@ public class ComicMetadataUpdater(
     /// <summary>
     /// User-facing note for the CBR-without-rar partial result: the file was
     /// saved and organized, only the metadata embedding was skipped.
-    /// UploadProcessingService treats this specific error as a partial success (§4.7).
+    /// UploadProcessingService treats this specific error as a partial success.
     /// </summary>
     public const string RarToolMissingError = "ComicInfo.xml not embedded (no RAR tool); file saved and organized";
 
@@ -95,7 +95,7 @@ public class ComicMetadataUpdater(
             "ComicInfo pipeline for {File}: Ok={Ok}, PageCount={PageCount}, Error={Error}",
             filePath, ok, pageCount, error);
 
-        return [new EBookMetadataAttemptResult(filePath, EBookMetadataAttemptStage.ComicInfo, ok, ok ? null : error, false, ok, [])];
+        return [new EBookMetadataAttemptResult(filePath, EBookMetadataAttemptStage.ComicInfo, ok, ok ? null : error, false, ok, [], pageCount)];
     }
 
     // Returns the split attempt on success, or null to fall back to the single-archive
@@ -166,6 +166,7 @@ public class ComicMetadataUpdater(
             null,
             false,
             true,
-            newPaths.Count > 1 ? newPaths.Skip(1).ToList() : new List<string>())];
+            newPaths.Count > 1 ? newPaths.Skip(1).ToList() : new List<string>(),
+            plan.Parts.Sum(p => p.PageCount))];
     }
 }

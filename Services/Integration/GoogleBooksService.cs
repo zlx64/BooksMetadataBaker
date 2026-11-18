@@ -12,10 +12,16 @@ public class GoogleBooksService(
     {
         if (type is not BookType.Book && type is not BookType.LightNovel) return new Dictionary<string,string>();
 
-        // Clean title (remove volume markers) and build enriched query with OR terms to improve relevance.
-        var cleaned = Regex.Replace(title, @"(?i)\bvol(?:ume)?\s*\d+(?:\.\d+)?", "").Trim();
+        // Clean title (strip volume markers in all shapes the comic parser
+        // accepts: "Vol 3", "Vol. 3", "Volume 3", "volume_12", "vol-3") and
+        // build an enriched query with OR terms to improve relevance.
+        var cleaned = Regex.Replace(title, @"(?i)(?<![A-Za-z])vol(?:ume)?[.\s_-]*\d+(?:\.\d+)?", "");
+        cleaned = Regex.Replace(cleaned, @"[\s._-]+$", "").Trim();
         cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
-        var terms = new[] { title, cleaned }.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var terms = new[] { title, cleaned }
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var queryExpression = string.Join(" OR ", terms.Select(t => '"' + t + '"'));
         // Restrict language if provided in config (optional)
         var langRestrict = config["PdfLibrary:GoogleBooks:Lang"];

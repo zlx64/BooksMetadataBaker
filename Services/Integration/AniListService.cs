@@ -20,10 +20,14 @@ public class AniListService(HttpClient http, ILogger<AniListService> logger)
         const string mediaType = "MANGA";
         var format = type == BookType.LightNovel ? "NOVEL" : null;
 
-        // Build search variants (strip volume markers)
-        var cleaned = Regex.Replace(title, @"(?i)\bvol(?:ume)?\s*\d+(?:\.\d+)?", "").Trim();
+        // Build search variants (strip volume markers in all shapes the comic
+        // parser accepts: "Vol 3", "Vol. 3", "Volume 3", "volume_12", "vol-3").
+        // A marker stuck to preceding text ("Voltron 5") is left alone.
+        var cleaned = Regex.Replace(title, @"(?i)(?<![A-Za-z])vol(?:ume)?[.\s_-]*\d+(?:\.\d+)?", "");
+        cleaned = Regex.Replace(cleaned, @"[\s._-]+$", "").Trim();
         cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
         var variants = new[] { title, cleaned }
+            .Where(v => !string.IsNullOrWhiteSpace(v))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -113,12 +117,30 @@ public class AniListService(HttpClient http, ILogger<AniListService> logger)
 
         if (media.TryGetProperty("title", out var titleObj))
         {
-            if (titleObj.TryGetProperty("english", out var eng) && !string.IsNullOrWhiteSpace(eng.GetString()))
-                dict["TitleEnglish"] = eng.GetString()!;
-            if (titleObj.TryGetProperty("romaji", out var romaji) && !string.IsNullOrWhiteSpace(romaji.GetString()))
-                dict["TitleRomaji"] = romaji.GetString()!;
-            if (titleObj.TryGetProperty("native", out var native) && !string.IsNullOrWhiteSpace(native.GetString()))
-                dict["TitleNative"] = native.GetString()!;
+            string? eng = null, romaji = null, native = null;
+            if (titleObj.TryGetProperty("english", out var e) && !string.IsNullOrWhiteSpace(e.GetString()))
+            {
+                eng = e.GetString()!;
+                dict["TitleEnglish"] = eng;
+            }
+            if (titleObj.TryGetProperty("romaji", out var r) && !string.IsNullOrWhiteSpace(r.GetString()))
+            {
+                romaji = r.GetString()!;
+                dict["TitleRomaji"] = romaji;
+            }
+            if (titleObj.TryGetProperty("native", out var n) && !string.IsNullOrWhiteSpace(n.GetString()))
+            {
+                native = n.GetString()!;
+                dict["TitleNative"] = native;
+            }
+
+            // Plain series-level "Title" for the per-field first-wins merge:
+            // without it, a Google Books hit (which only provides a plain
+            // "Title") would overwrite the series title with a volume-specific
+            // one like "… (Light Novel) Vol. 8" in series.json (e2e finding).
+            var plain = eng ?? romaji ?? native;
+            if (!string.IsNullOrWhiteSpace(plain))
+                dict["Title"] = plain;
         }
 
         if (media.TryGetProperty("description", out var desc))

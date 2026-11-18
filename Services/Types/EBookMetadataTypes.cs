@@ -9,7 +9,9 @@ public sealed record EBookMetadataAttemptResult(
     bool MetadataApplied,
     // Additional output files when one input produced several (multi-volume split);
     // FilePath is the first of them. Empty for the normal one-in-one-out flow.
-    IReadOnlyList<string> AdditionalFilePaths);
+    IReadOnlyList<string> AdditionalFilePaths,
+    // Detected page count (comic archives); null when not applicable.
+    int? PageCount = null);
 
 public readonly record struct MetadataRequest(
     string FilePath,

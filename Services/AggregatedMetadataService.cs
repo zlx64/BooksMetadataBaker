@@ -1,23 +1,50 @@
+using Microsoft.Extensions.Caching.Memory;
+
 namespace BooksMetadataBaker.Services;
 
 public class AggregatedMetadataService(
     IEnumerable<IMetadataSource> sources,
     ILogger<AggregatedMetadataService> logger,
-    IConfiguration config)
+    IConfiguration config,
+    IMemoryCache cache)
     : IAggregatedMetadataService
 {
     private static readonly string DefaultSourceOrder = "AniList,GoogleBooks,ComicVine";
+    private static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromMinutes(5);
 
     private readonly List<IMetadataSource> orderedSources = OrderSources(sources, config);
 
-    public async Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, string? volumeToken = null, CancellationToken ct = default)
+    // Baking N volumes of one series fires N uploads; without caching that is
+    // N identical AniList/GoogleBooks/ComicVine lookups. Results are cached
+    // per (title, type) for a short TTL. Configure with
+    // Tools:MetadataCacheSeconds (0 disables). Empty results are never cached
+    // — a failed lookup should be retried rather than pinned.
+    private readonly TimeSpan? cacheTtl = ResolveCacheTtl(config);
+
+    public async Task<Dictionary<string, string>> FetchMetadataAsync(string title, BookType type, CancellationToken ct = default)
     {
-        logger.LogInformation("Fetching aggregated metadata for Title={Title} Type={Type} VolumeToken={Volume} SourceOrder={Order}",
-            title, type, volumeToken, string.Join(",", orderedSources.Select(s => s.GetType().Name)));
+        logger.LogInformation("Fetching aggregated metadata for Title={Title} Type={Type} SourceOrder={Order}",
+            title, type, string.Join(",", orderedSources.Select(s => s.GetType().Name)));
+
+        var cacheKey = CacheKey(title, type);
+        if (cacheTtl is not null
+            && cache.TryGetValue(cacheKey, out Dictionary<string, string>? cached)
+            && cached is not null)
+        {
+            logger.LogDebug("Metadata cache hit for Title={Title} Type={Type}", title, type);
+            return new Dictionary<string, string>(cached, StringComparer.OrdinalIgnoreCase);
+        }
 
         var baseMeta = await TryAllSourcesAsync(title, type, ct);
 
+        // Emptiness must be judged before NormalizeTitles — normalization
+        // always fills the Title* keys with the fallback title, which would
+        // pin a completely failed lookup for the whole TTL.
+        var fetchedAnything = baseMeta.Count > 0;
         NormalizeTitles(baseMeta, title);
+
+        if (cacheTtl is not null && fetchedAnything)
+            cache.Set(cacheKey, new Dictionary<string, string>(baseMeta, StringComparer.OrdinalIgnoreCase), cacheTtl.Value);
 
         return baseMeta;
     }
@@ -45,6 +72,17 @@ public class AggregatedMetadataService(
             }
         }
         return merged;
+    }
+
+    private static string CacheKey(string title, BookType type) =>
+        $"metadata:v1:{type}:{title.Trim().ToLowerInvariant()}";
+
+    private static TimeSpan? ResolveCacheTtl(IConfiguration config)
+    {
+        var raw = config["Tools:MetadataCacheSeconds"];
+        if (raw is null || !int.TryParse(raw, out var seconds))
+            return DefaultCacheTtl;
+        return seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
     }
 
     private static List<IMetadataSource> OrderSources(IEnumerable<IMetadataSource> sources, IConfiguration config)

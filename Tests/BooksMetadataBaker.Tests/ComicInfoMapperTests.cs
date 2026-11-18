@@ -21,12 +21,15 @@ public class ComicInfoMapperTests
     }
 
     [Fact]
-    public void NoFabrication_OnlySeriesAndChapterTitleWhenMetaEmpty()
+    public void NoFabrication_OnlySeriesAndVolumeWhenMetaEmpty()
     {
         var m = ComicInfoMapper.Map(null, Meta(), Parsed(chapter: "5"), BookType.Manga, "My Manga");
 
         Assert.Equal("My Manga", m.Series);
-        Assert.Equal("Chapter 5", m.Title);
+        // Volume-only model: a chapter-only file carries its number as the volume.
+        Assert.Equal("5", m.Volume);
+        Assert.Null(m.Number);
+        Assert.Null(m.Title);
         Assert.Null(m.Summary);
         Assert.Null(m.Writer);
         Assert.Null(m.Year);
@@ -89,14 +92,16 @@ public class ComicInfoMapperTests
     }
 
     [Fact]
-    public void MangaSeriesTitle_NeverUsedAsChapterTitle()
+    public void MangaSeriesTitle_NeverUsedAsIssueTitle()
     {
         var meta = Meta(("Title", "One Piece"));
 
         var m = ComicInfoMapper.Map(null, meta, Parsed(chapter: "5"), BookType.Manga, "Fallback");
 
         Assert.Equal("One Piece", m.Series);
-        Assert.Equal("Chapter 5", m.Title);
+        // No fabricated "Chapter N" title in the volume-only model.
+        Assert.Null(m.Title);
+        Assert.Equal("5", m.Volume);
     }
 
     [Fact]

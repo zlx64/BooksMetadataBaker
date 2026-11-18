@@ -34,6 +34,10 @@ EXPOSE 8080
 #   SERVER_FILES_DIR     - folder to browse, e.g. an "incoming" volume (default: ROOT_DIR / PdfLibrary:RootFolder)
 #   SEVEN_ZIP_PATH     - 7-Zip executable for CB7/CBR (default: 7z, falls back to 7zz)
 #   RAR_PATH           - optional WinRAR executable for CBR ComicInfo embedding
+#   METADATA_CACHE_SECONDS - per-(title,type) metadata cache TTL in seconds; 0 disables (default: 300)
+#   UPLOAD_RATE_LIMIT            - upload requests allowed per client IP per window (default: 10)
+#   UPLOAD_RATE_WINDOW_SECONDS   - rate-limit window length in seconds (default: 60)
+#   TRUST_PROXY_HEADERS - honor X-Forwarded-For/-Proto; enable only behind a reverse proxy (default: false)
 # Directory values can be relative (subfolder of ROOT_DIR) or absolute (e.g. /mnt/comics)
 # If all type dirs are absolute, ROOT_DIR is not needed
 # Build args: APP_UID / APP_GID (default 1000:1000). Match the owner of host bind mounts:

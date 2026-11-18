@@ -37,12 +37,18 @@ public static class ServiceConfiguration
         // Each service must be its own named typed client: AddHttpClient<TClient, TImpl>
         // keys the HttpClient config by TClient, so registering all three under
         // IMetadataSource would make the last BaseAddress win for every source.
+        // AddStandardResilienceHandler adds a total timeout, per-attempt timeout,
+        // retry with backoff, and a circuit breaker, so one flaky upstream
+        // response no longer fails the whole file.
         services.AddHttpClient<AniListService>(c =>
-            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:AniList:BaseUrl", "https://graphql.anilist.co")));
+            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:AniList:BaseUrl", "https://graphql.anilist.co")))
+            .AddStandardResilienceHandler();
         services.AddHttpClient<GoogleBooksService>(c =>
-            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:GoogleBooks:BaseUrl", "https://www.googleapis.com/books/v1/volumes")));
+            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:GoogleBooks:BaseUrl", "https://www.googleapis.com/books/v1/volumes")))
+            .AddStandardResilienceHandler();
         services.AddHttpClient<ComicVineService>(c =>
-            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:ComicVine:BaseUrl", "https://comicvine.gamespot.com/api")));
+            c.BaseAddress = new Uri(GetBaseUrl(configuration, "PdfLibrary:ComicVine:BaseUrl", "https://comicvine.gamespot.com/api")))
+            .AddStandardResilienceHandler();
         services.AddScoped<IMetadataSource>(sp => sp.GetRequiredService<AniListService>());
         services.AddScoped<IMetadataSource>(sp => sp.GetRequiredService<GoogleBooksService>());
         services.AddScoped<IMetadataSource>(sp => sp.GetRequiredService<ComicVineService>());

@@ -3,9 +3,9 @@ using System.Globalization;
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Parses manga/comic archive filenames per kavita-manga-comics-agent-guide.md §3:
-/// volume markers (v/vol/vol./volume + locale variants, ranges, first marker wins),
-/// chapter markers (c/ch/ch./chapter/chp/episode + locale variants, ranges, decimals,
+/// Parses manga/comic archive filenames for volume/chapter/special markers:
+/// volume markers (v/vol/vols/vol./volume + locale variants, ranges, first marker wins),
+/// chapter markers (c/ch/chs/ch./chp/chapter/episode + locale variants, ranges, decimals,
 /// trailing b = half chapter), bare trailing number fallback, and SP## special forcing.
 /// No volume + no chapter parsed means the file is a Special.
 /// </summary>
@@ -22,8 +22,8 @@ public static class ComicFilenameParser
     // mid-word letters ("dc 3") don't. Non-ASCII (CJK/KR/TH/RU) markers are
     // self-delimiting. Longest alternatives first; optional trailing range (v16-17).
     private static readonly Regex VolumeRegex = new(
-        @"(?:(?<![A-Za-z])(?:volume|vol\.?|tome|[vt])|巻|卷|册|권|장|시즌|เล่มที่|เล่ม|Том|Тома)" +
-        @"\s*\.?\s*(\d{1,4}(?:\.\d+)?)(?:\s*[-–]\s*(?:volume|vol\.?|tome|[vt])?\s*(\d{1,4}(?:\.\d+)?))?",
+        @"(?:(?<![A-Za-z])(?:volume|vols\.?|vol\.?|tome|[vt])|巻|卷|册|권|장|시즌|เล่มที่|เล่ม|Том|Тома)" +
+        @"\s*\.?\s*(\d{1,4}(?:\.\d+)?)(?:\s*[-–]\s*(?:volume|vols\.?|vol\.?|tome|[vt])?\s*(\d{1,4}(?:\.\d+)?))?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // Manga-only season marker (e.g. "Tower Of God S01 014.cbz" -> vol 1, ch 14).
@@ -34,11 +34,11 @@ public static class ComicFilenameParser
 
     // Chapter markers; optional trailing 'b' = half chapter (153b -> 153.5).
     private static readonly Regex ChapterRegex = new(
-        @"(?:(?<![A-Za-z])(?:chapter|chp\.?|ch\.?|episode|ep|c)|話|话|화|회|บทที่|ตอนที่|Глава)" +
-        @"\s*\.?\s*(\d{1,4}(?:\.\d+)?)(b)?(?:\s*[-–]\s*(?:chapter|chp\.?|ch\.?|episode|ep|c)?\s*(\d{1,4}(?:\.\d+)?))?",
+        @"(?:(?<![A-Za-z])(?:chapter|chs\.?|chp\.?|ch\.?|episode|ep|c)|話|话|화|회|บทที่|ตอนที่|Глава)" +
+        @"\s*\.?\s*(\d{1,4}(?:\.\d+)?)(b)?(?:\s*[-–]\s*(?:chapter|chs\.?|chp\.?|ch\.?|episode|ep|c)?\s*(\d{1,4}(?:\.\d+)?))?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // SP## forces Special status (§3); stripped from the displayed title.
+    // SP## forces Special status; stripped from the displayed title.
     private static readonly Regex SpMarker = new(@"(?<![A-Za-z])SP\s*(\d{1,3})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingNumber = new(@"(\d{1,4}(?:\.\d+)?)(b?)\s*$", RegexOptions.Compiled);
@@ -68,7 +68,7 @@ public static class ComicFilenameParser
 
         var chapterMatch = FindChapter(name, volumeMatch);
         var chapter = chapterMatch is null
-            ? FindBareTrailingChapter(name)
+            ? FindBareTrailingChapter(name, spMatch)
             : BuildNumber(chapterMatch.Groups[1].Value, chapterMatch.Groups[3].Value, chapterMatch.Groups[2].Success);
 
         var isSpecial = spNumber is not null || (volume is null && chapter is null);
@@ -97,11 +97,15 @@ public static class ComicFilenameParser
     // "Tower Of God S01 014 (CBT) (digital)" -> 14). All volume/season markers are removed
     // first so a second marker's number cannot become a chapter; parenthesized groups are
     // stripped for this check; 4-digit numbers in 1900-2099 are years, not chapters.
-    private static string? FindBareTrailingChapter(string name)
+    // The SP marker is removed too — an explicit "SP02" at the end of a name must stay a
+    // special, not have its number stolen as chapter 2.
+    private static string? FindBareTrailingChapter(string name, Match? spMatch)
     {
         var residual = name;
         var removable = new List<Match>(VolumeRegex.Matches(residual).OfType<Match>());
         removable.AddRange(SeasonRegex.Matches(residual).OfType<Match>());
+        if (spMatch is not null)
+            removable.Add(spMatch);
         foreach (var rm in removable.OrderByDescending(x => x.Index))
             residual = residual.Remove(rm.Index, rm.Length);
         residual = ParenGroups.Replace(residual, string.Empty);

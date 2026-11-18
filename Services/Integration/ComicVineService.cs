@@ -122,7 +122,7 @@ public class ComicVineService(
         _ => null
     };
 
-    // §5 wants ISO 639-1; never fabricate a code from an unrecognized value.
+    // ComicInfo wants ISO 639-1; never fabricate a code from an unrecognized value.
     private static string? NormalizeLanguage(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;

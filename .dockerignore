@@ -7,6 +7,9 @@ obj/
 # Runtime data / local tooling output
 container-data/
 graphify-out/
+# The e2e suite is a host-side tool; it must never enter the build context
+# (it may reference local paths and, via env vars, live API keys).
+e2e/
 
 # IDE
 .vs/

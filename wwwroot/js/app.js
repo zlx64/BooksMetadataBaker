@@ -12,11 +12,13 @@
 // ---------------------------------------------------------------------
 
 (function () {
-  const { createApp, reactive, ref, computed, onMounted, onBeforeUnmount } = Vue;
+  const { createApp, reactive, ref, computed, watch, onMounted, onBeforeUnmount } = Vue;
   const { createI18n, useI18n } = VueI18n;
 
   const MAX_FILE_SIZE = 500 * 1024 * 1024;      // must match server RequestSizeLimit
   const MAX_CONCURRENT = 4;
+  const BATCH_FILES = 5;                         // device files per /api/upload/batch request
+  const MAX_BATCH_BYTES = 500 * 1024 * 1024;     // batch must stay under the server's 512MB request limit
   const XHR_TIMEOUT_MS = 30 * 60 * 1000;        // safety net so the UI never hangs forever
   const THROTTLE_MAX_RETRIES = 3;
   const THROTTLE_DEFAULT_WAIT_S = 30;
@@ -24,9 +26,6 @@
   const ALLOWED_EXTS = ['pdf', 'epub', 'cbz', 'cbr', 'cb7', 'cbt', 'zip', 'rar', '7z', 'tar'];
   const COMIC_EXTS = ['cbz', 'cbr', 'cb7', 'cbt', 'zip', 'rar', '7z', 'tar'];
   const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'tiff', 'tif', 'heic', 'heif'];
-  // Raw containers the server converts to their Kavita equivalent (P9):
-  // the predicted saved name shows the *output* extension.
-  const KAVITA_EXT = { zip: 'cbz', '7z': 'cb7', rar: 'cbr', tar: 'cbt' };
 
   // `value` is the server-facing type (also the i18n key under `types.*`);
   // the display label is localized in the template via $t('types.' + value).
@@ -90,70 +89,6 @@
   function extOf(name) {
     const i = name.lastIndexOf('.');
     return i === -1 ? '' : name.slice(i + 1).toLowerCase();
-  }
-
-  // Normalize a parsed number like the server's NormalizeNumber:
-  // "007" -> "7", "034.5" -> "34.5".
-  function normNum(num) {
-    const s = String(num);
-    if (s.includes('.')) {
-      const d = Number(s);
-      return Number.isFinite(d) ? String(d) : s;
-    }
-    const i = parseInt(s, 10);
-    return Number.isFinite(i) ? String(i) : s;
-  }
-
-  // Simple mirror of the server's ComicFilenameParser + GetArchiveSavePath for
-  // comic archives (preview only — the server's saved name always wins and is
-  // shown in the result row): vol marker -> "Title - Volume N", ch marker /
-  // SP marker / bare trailing number -> chapter or special, else "Specials/Title SP01".
-  function predictedComicName(fileName, bookTitle) {
-    const ext = extOf(fileName);
-    const base = ext ? fileName.slice(0, fileName.length - ext.length - 1) : fileName;
-    const t = bookTitle || 'Title';
-    const outExt = KAVITA_EXT[ext] || ext;
-    const suffix = outExt ? '.' + outExt : '';
-    const name = base.replace(/\s*\[[^\]]*\]/g, ''); // drop scanlation brackets
-
-    const vol = name.match(/(?<![A-Za-z])(?:volume|vol\.?|tome|[vt])\s*\.?\s*(\d{1,4}(?:\.\d+)?)/i);
-    if (vol) return t + ' - Volume ' + normNum(vol[1]) + suffix;
-
-    const ch = name.match(/(?<![A-Za-z])(?:chapter|chp\.?|ch\.?|episode|ep|c)\s*\.?\s*(\d{1,4}(?:\.\d+)?)(b)?/i);
-    if (ch) return t + ' - Chapter ' + normNum(ch[2] === 'b' ? Number(ch[1]) + 0.5 : ch[1]) + suffix;
-
-    if (/(?<![A-Za-z])SP\s*\d{1,3}\b/i.test(name)) return 'Specials/' + t + ' SP01' + suffix;
-
-    // Bare trailing number; volume markers and parenthesized groups stripped first,
-    // 4-digit years (1900-2099) are not chapters.
-    const residual = name
-      .replace(/(?<![A-Za-z])(?:volume|vol\.?|tome|[vt])\s*\.?\s*\d{1,4}(?:\.\d+)?/gi, '')
-      .replace(/\([^)]*\)/g, '');
-    const trailing = residual.match(/(\d{1,4}(?:\.\d+)?)(b?)\s*$/);
-    if (trailing) {
-      const raw = trailing[1];
-      const isYear = raw.length === 4 && Number(raw) >= 1900 && Number(raw) <= 2099;
-      if (!isYear) {
-        return t + ' - Chapter ' + normNum(trailing[2] === 'b' ? Number(raw) + 0.5 : raw) + suffix;
-      }
-    }
-
-    return 'Specials/' + t + ' SP01' + suffix;
-  }
-
-  // Mirrors the server's naming (preview only — the server's saved name always
-  // wins and is shown in the result row):
-  // - PDF/EPUB: GetUniqueEBookPath/BuildVolumeName — first number -> "Title - Volume N",
-  //   else just "Title".
-  // - comic archives: predictedComicName (see above).
-  function predictedName(fileName, bookTitle) {
-    const ext = extOf(fileName);
-    if (COMIC_EXTS.includes(ext)) return predictedComicName(fileName, bookTitle);
-    const base = ext ? fileName.slice(0, fileName.length - ext.length - 1) : fileName;
-    const m = base.match(/\d+(?:\.\d+)?/);
-    const t = bookTitle || 'Title';
-    if (!m) return t + (ext ? '.' + ext : '');
-    return t + ' - Volume ' + normNum(m[0]) + (ext ? '.' + ext : '');
   }
 
   function prettyMeta(t, meta) {
@@ -304,12 +239,51 @@
       // -------------------------------------------------------------
       const typeLabel = computed(() => t('types.' + type.value, type.value));
       const isComicType = computed(() => type.value === 'Manga' || type.value === 'Comic');
-      // Naming hint: preview the server's saved name for a sample file of the
-      // selected type (comic types preview the archive naming rules).
-      const nameHint = computed(() => {
-        if (!title.value) return isComicType.value ? 'Title - Volume N.cbz' : 'Title - Volume N.pdf';
-        return predictedName(isComicType.value ? 'sample vol 1.cbz' : 'sample 1.pdf', title.value);
-      });
+      // Naming hint: ask the server for the saved name of a sample file of the
+      // selected type — the server's naming rules are the single source of
+      // truth (no mirrored filename parser in this UI). A static pattern is
+      // shown while a request is in flight or when it fails.
+      const HINT_FALLBACK_COMIC = 'Title - Volume N.cbz';
+      const HINT_FALLBACK_BOOK = 'Title - Volume N.pdf';
+      const nameHint = ref(HINT_FALLBACK_BOOK);
+      let hintTimer = null;
+      let hintSeq = 0;
+
+      function refreshNameHint() {
+        const comic = isComicType.value;
+        const fallback = comic ? HINT_FALLBACK_COMIC : HINT_FALLBACK_BOOK;
+        if (!title.value.trim()) { nameHint.value = fallback; return; }
+
+        const seq = ++hintSeq;
+        const headers = { 'Content-Type': 'application/json' };
+        if (apiKey.value) headers['X-Api-Key'] = apiKey.value;
+        fetch('/api/upload/preview-names', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            title: title.value,
+            type: type.value,
+            names: [comic ? 'sample vol 1.cbz' : 'sample 1.pdf']
+          })
+        })
+          .then(resp => { if (!resp.ok) throw new Error(String(resp.status)); return resp.json(); })
+          .then(data => {
+            if (seq !== hintSeq) return; // stale — a newer request is in flight
+            nameHint.value = (data && data.names && data.names[0]) || fallback;
+          })
+          .catch(() => {
+            if (seq === hintSeq) nameHint.value = fallback;
+          });
+      }
+
+      function scheduleNameHint() {
+        if (hintTimer) clearTimeout(hintTimer);
+        hintTimer = setTimeout(refreshNameHint, 300);
+      }
+
+      // Also re-probe when the API key changes: an earlier hint may have
+      // failed with 401 while the key was still being typed.
+      watch([title, type, apiKey], scheduleNameHint);
       const canSubmit = computed(() =>
         title.value.trim().length > 0 && pendingFiles.some(f => f.status === 'pending'));
       const pendingCount = computed(() => pendingFiles.filter(f => f.status === 'pending').length);
@@ -647,18 +621,43 @@
 
         const queue = [...pendingFiles];
         const hasServerFiles = queue.some(f => f.source === 'server');
-        let qi = 0;
+
+        // Work units: device-local files travel in batched requests (one
+        // upload + one metadata fetch + one rate-limit permit per chunk);
+        // server files and folder uploads stay per-item.
+        const units = [];
+        let batch = [];
+        let batchBytes = 0;
+        const flushBatch = () => {
+          if (batch.length) { units.push({ batch }); batch = []; batchBytes = 0; }
+        };
+        for (const item of queue) {
+          if (item.status !== 'pending') continue;
+          if (item.source === 'local') {
+            if (batch.length >= BATCH_FILES || batchBytes + (item.size || 0) > MAX_BATCH_BYTES) flushBatch();
+            batch.push(item);
+            batchBytes += item.size || 0;
+          } else {
+            flushBatch();
+            units.push({ item });
+          }
+        }
+        flushBatch();
+
+        let ui = 0;
         let active = 0;
 
         function pump() {
           if (!cancelFlag) {
-            while (active < MAX_CONCURRENT && qi < queue.length) {
-              const item = queue[qi++];
-              if (item.status !== 'pending') continue;
+            while (active < MAX_CONCURRENT && ui < units.length) {
+              const unit = units[ui++];
+              const items = unit.batch || [unit.item];
+              if (!items.some(i => i.status === 'pending')) continue;
               // Server files need no upload phase — baking starts immediately.
-              item.status = item.source === 'server' ? 'processing' : 'uploading';
+              for (const it of items)
+                it.status = it.source === 'server' ? 'processing' : 'uploading';
               active++;
-              uploadOne(item).then(() => { active--; pump(); });
+              runUnit(unit).then(() => { active--; pump(); });
             }
           }
           if (active === 0) {
@@ -716,13 +715,15 @@
       }
 
       // -------------------------------------------------------------
-      // Single upload (XMLHttpRequest for progress events)
+      // Upload (XMLHttpRequest for progress events) — device-local files go
+      // out in batched chunks; server/folder entries are one request each.
       // -------------------------------------------------------------
-      function uploadOne(entry) {
+      function runUnit(unit) {
         return new Promise(resolve => {
           let settled = false;
           const finish = () => { if (!settled) { settled = true; resolve(); } };
-          attempt(entry, finish);
+          if (unit.batch) attemptBatch(unit.batch, finish);
+          else attempt(unit.item, finish);
         });
       }
 
@@ -730,7 +731,6 @@
         const xhr = new XMLHttpRequest();
         entry._xhr = xhr;
         xhr.timeout = XHR_TIMEOUT_MS;
-        if (apiKey.value) xhr.setRequestHeader('X-Api-Key', apiKey.value);
 
         xhr.onload = () => {
           // Rate limited: wait (Retry-After or a sane default) and retry automatically
@@ -791,6 +791,7 @@
           // The file already lives on the server volume — no upload, just the
           // process request (JSON body, same response shape as /api/upload).
           xhr.open('POST', '/api/files/process');
+          if (apiKey.value) xhr.setRequestHeader('X-Api-Key', apiKey.value);
           xhr.setRequestHeader('Content-Type', 'application/json');
           xhr.send(JSON.stringify({
             title: title.value,
@@ -809,6 +810,7 @@
           folderForm.append('paths', JSON.stringify(entry.folderPaths || []));
           for (const file of entry.files || []) folderForm.append('files', file, file.name);
           xhr.open('POST', '/api/upload/image-folder');
+          if (apiKey.value) xhr.setRequestHeader('X-Api-Key', apiKey.value);
           xhr.upload.onprogress = e => {
             if (!e.lengthComputable) return;
             entry.progress = Math.min(99, Math.round((e.loaded / e.total) * 100));
@@ -825,6 +827,7 @@
         fd.append('Type', type.value);
         fd.append('file', entry.file);
         xhr.open('POST', '/api/upload');
+        if (apiKey.value) xhr.setRequestHeader('X-Api-Key', apiKey.value);
         xhr.upload.onprogress = e => {
           if (!e.lengthComputable) return;
           entry.progress = Math.min(99, Math.round((e.loaded / e.total) * 100));
@@ -832,6 +835,127 @@
         xhr.upload.onload = () => {
           // Bytes sent — server is now fetching metadata and running Calibre/Ghostscript
           if (entry.status === 'uploading') entry.status = 'processing';
+        };
+        xhr.send(fd);
+      }
+
+      // One batched upload: all entries share a single XHR to
+      // /api/upload/batch. Upload progress is byte-based — each row's % is
+      // derived from its byte range inside the chunk. The response carries
+      // one result per file, in request order.
+      function attemptBatch(entries, finish) {
+        if (entries.every(e => e.status === 'canceled')) { finish(); return; }
+
+        const xhr = new XMLHttpRequest();
+        for (const e of entries) e._xhr = xhr;
+        xhr.timeout = XHR_TIMEOUT_MS * entries.length; // safety net scales with the chunk
+        let throttleRetries = 0;
+
+        // Byte range of each file inside the multipart body (approximate —
+        // boundaries add a few bytes; clamping absorbs the difference).
+        const offsets = [];
+        let totalBytes = 0;
+        for (const e of entries) { offsets.push(totalBytes); totalBytes += e.size || 1; }
+
+        xhr.onload = () => {
+          // Rate limited: wait (Retry-After or a sane default) and retry the whole chunk
+          if (xhr.status === 429 && !cancelFlag && throttleRetries < THROTTLE_MAX_RETRIES) {
+            throttleRetries++;
+            const wait = retryAfterSeconds(xhr) || THROTTLE_DEFAULT_WAIT_S;
+            for (const e of entries) {
+              if (e.status === 'canceled') continue;
+              e.retryAt = Date.now() + wait * 1000;
+              e.status = 'throttled';
+              e.progress = 0;
+            }
+            toast(t('toasts.rateLimit', { name: entries.length + ' files', n: wait }), 'warn');
+            setTimeout(() => {
+              if (cancelFlag) { finish(); return; }
+              for (const e of entries) if (e.status === 'throttled') e.status = 'uploading';
+              attemptBatch(entries, finish);
+            }, wait * 1000);
+            return; // not finished yet
+          }
+
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              const filesArr = pick(JSON.parse(xhr.responseText), 'Files', 'files') || [];
+              for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                if (e.status === 'canceled') continue;
+                const fr = filesArr[i];
+                if (!fr) { e.status = 'error'; e.error = t('errors.noResult'); continue; }
+                handleSingleResult(e, { Files: [fr] });
+                if (e.status === 'success') e.progress = 100;
+              }
+            } catch {
+              for (const e of entries) {
+                if (e.status === 'canceled') continue;
+                e.status = 'error';
+                e.error = t('errors.unexpected');
+              }
+            }
+          } else {
+            for (const e of entries) {
+              if (e.status === 'canceled') continue;
+              e.status = 'error';
+              e.error = httpErrorMessage(xhr);
+              if (xhr.status === 429) {
+                // retries exhausted
+                e.error = t('errors.rateLimit');
+              }
+            }
+          }
+          finish();
+        };
+
+        xhr.onerror = () => {
+          for (const e of entries) {
+            if (e.status === 'canceled') continue;
+            e.status = 'error';
+            e.error = t('errors.network');
+          }
+          finish();
+        };
+        xhr.ontimeout = () => {
+          for (const e of entries) {
+            if (e.status === 'canceled') continue;
+            e.status = 'error';
+            e.error = t('errors.timeout');
+          }
+          try { xhr.abort(); } catch { /* noop */ }
+          finish();
+        };
+        xhr.onabort = () => {
+          for (const e of entries) {
+            if (e.status === 'uploading' || e.status === 'processing') {
+              e.status = 'canceled';
+              e.error = null;
+            }
+          }
+          finish();
+        };
+
+        const fd = new FormData();
+        fd.append('Title', title.value);
+        fd.append('Type', type.value);
+        for (const e of entries) fd.append('files', e.file, e.name);
+        xhr.open('POST', '/api/upload/batch');
+        if (apiKey.value) xhr.setRequestHeader('X-Api-Key', apiKey.value);
+        xhr.upload.onprogress = e => {
+          if (!e.lengthComputable) return;
+          const loaded = Math.min(e.loaded, totalBytes);
+          for (let i = 0; i < entries.length; i++) {
+            const size = entries[i].size || 1;
+            const done = Math.max(0, Math.min(loaded - offsets[i], size));
+            entries[i].progress = Math.min(99, Math.round((done / size) * 100));
+          }
+        };
+        xhr.upload.onload = () => {
+          // Bytes sent — server is now fetching metadata and running Calibre/Ghostscript
+          for (const e of entries) {
+            if (e.status === 'uploading') { e.status = 'processing'; e.progress = 99; }
+          }
         };
         xhr.send(fd);
       }
@@ -986,6 +1110,7 @@
 
       onMounted(() => {
         startTicker();
+        refreshNameHint();
         window.addEventListener('keydown', onKeydown);
         window.addEventListener('dragenter', dragEnter);
         window.addEventListener('dragover', onWindowDragOver);
@@ -994,6 +1119,7 @@
       });
       onBeforeUnmount(() => {
         stopTicker();
+        if (hintTimer) clearTimeout(hintTimer);
         window.removeEventListener('keydown', onKeydown);
         window.removeEventListener('dragenter', dragEnter);
         window.removeEventListener('dragover', onWindowDragOver);
@@ -1020,7 +1146,7 @@
         start, cancelAll, retryFailed, clearFinished, removeFile, toggleDetails, toggleError,
         formatSize, extOf, statusLabel: s => statusLabel(t, s), phaseText, fileAriaLabel,
         hasDetails, detailsOf, factsOf,
-        predictedName, linkHtml, errorHeadline, errorIsDetailed,
+        linkHtml, errorHeadline, errorIsDetailed,
         saveApiKey, saveType, cycleTheme
       };
     }

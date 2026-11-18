@@ -1,9 +1,8 @@
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Typed model for ComicInfo.xml (ComicInfo v2.1 draft, Anansi Project schema)
-/// per kavita-manga-comics-agent-guide.md §5. All fields are optional — only
-/// tags with known values are emitted (never fabricate).
+/// Typed model for ComicInfo.xml (ComicInfo v2.1 draft, Anansi Project schema).
+/// All fields are optional — only tags with known values are emitted (never fabricate).
 /// </summary>
 public sealed class ComicInfoModel
 {

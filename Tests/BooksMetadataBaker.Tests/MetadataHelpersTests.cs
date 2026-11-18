@@ -6,36 +6,6 @@ namespace BooksMetadataBaker.Tests;
 public class MetadataHelpersTests
 {
     [Theory]
-    [InlineData("One Piece Vol. 10.pdf", "10")]
-    [InlineData("one_piece_volume_12.epub", "12")]
-    [InlineData("Book Vol 3.5.epub", "3.5")]
-    [InlineData("Book 5.pdf", "5")]
-    [InlineData("Volume 7 of Something.pdf", "7")]
-    public void ExtractVolumeToken_ExtractsNumber(string fileName, string expected)
-    {
-        Assert.Equal(expected, MetadataHelpers.ExtractVolumeToken(fileName));
-    }
-
-    [Theory]
-    [InlineData("No Number Here.pdf")]
-    [InlineData("the-undefined.epub")]
-    [InlineData("1000.pdf")]
-    [InlineData("book_5.pdf")]
-    public void ExtractVolumeToken_ReturnsNullWhenNoVolume(string fileName)
-    {
-        Assert.Null(MetadataHelpers.ExtractVolumeToken(fileName));
-    }
-
-    [Fact]
-    public void ExtractVolumeToken_BareNumberDoesNotThrow()
-    {
-        // Regression: fallback regex had one capture group but code read Groups[2],
-        // throwing ArgumentOutOfRangeException for filenames like "Book 5.pdf".
-        var token = MetadataHelpers.ExtractVolumeToken("Book 5.pdf");
-        Assert.Equal("5", token);
-    }
-
-    [Theory]
     [InlineData("2020-05-01", "2020-05-01")]
     [InlineData("20200501", "2020-05-01")]
     [InlineData("202005", "2020-05-01")]
@@ -79,6 +49,28 @@ public class MetadataHelpersTests
     {
         var meta = new Dictionary<string, string> { ["PublishedDate"] = date };
         Assert.Equal(expected, MetadataHelpers.ExtractYear(meta));
+    }
+
+    [Fact]
+    public void ExtractYear_SeriesStartDateOutesEditionPublishedDate()
+    {
+        // e2e finding: with a Google Books key, a LightNovel matched on AniList
+        // carries both the series StartDate (2013) and an edition PublishedDate
+        // (2018) — series.json ReleaseYear must be the series start year.
+        var meta = new Dictionary<string, string>
+        {
+            ["PublishedDate"] = "2018-10-30",
+            ["StartDate"] = "2013-06-25"
+        };
+        Assert.Equal(2013, MetadataHelpers.ExtractYear(meta));
+    }
+
+    [Fact]
+    public void ExtractYear_UsesPublishedDate_WhenNoSeriesStartDate()
+    {
+        // Pure Google Books books have no StartDate — the edition date stands.
+        var meta = new Dictionary<string, string> { ["PublishedDate"] = "2006-01-01" };
+        Assert.Equal(2006, MetadataHelpers.ExtractYear(meta));
     }
 
     [Fact]

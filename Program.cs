@@ -23,6 +23,10 @@ try
         ("SERVER_FILES_DIR", "ServerFiles:RootFolder"),
         ("SEVEN_ZIP_PATH", "Tools:SevenZipPath"),
         ("RAR_PATH", "Tools:RarPath"),
+        ("METADATA_CACHE_SECONDS", "Tools:MetadataCacheSeconds"),
+        ("UPLOAD_RATE_LIMIT", "RateLimiting:UploadPermitLimit"),
+        ("UPLOAD_RATE_WINDOW_SECONDS", "RateLimiting:UploadWindowSeconds"),
+        ("TRUST_PROXY_HEADERS", "RateLimiting:TrustProxyHeaders"),
     };
     var overrides = envMap
         .Where(e => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(e.Item1)))

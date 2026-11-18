@@ -25,6 +25,11 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # 7-Zip lets the CB7/CBR archive tests run instead of silently no-op'ing
+      # (matches the production Docker image's tooling).
+      - name: Install 7-Zip
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends 7zip
+
       - name: Restore dependencies
         run: dotnet restore
 

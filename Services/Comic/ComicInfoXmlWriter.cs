@@ -6,8 +6,8 @@ using System.Xml.Linq;
 namespace BooksMetadataBaker.Services.Comic;
 
 /// <summary>
-/// Emits ComicInfo.xml per the §5 generation contract: exact root element and
-/// xsi namespace, utf-8 declaration, only tags with known values, §5 field order.
+/// Emits ComicInfo.xml: exact root element and xsi namespace, utf-8
+/// declaration, only tags with known values, fixed field order.
 /// </summary>
 public static class ComicInfoXmlWriter
 {
@@ -57,8 +57,8 @@ public static class ComicInfoXmlWriter
         Add(el, "AlternativeCount", m.AlternativeCount);
 
         // XDocument.ToString() omits the XML declaration by design, and a text-sink
-        // XmlWriter reports utf-16; write to a byte stream so the utf-8 declaration
-        // required by §5 is emitted.
+        // XmlWriter reports utf-16; write to a byte stream so a proper utf-8
+        // declaration is emitted.
         var utf8 = new UTF8Encoding(false);
         using var ms = new MemoryStream();
         using (var xw = XmlWriter.Create(ms, new XmlWriterSettings

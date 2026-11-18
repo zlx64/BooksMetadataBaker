@@ -6,7 +6,7 @@ namespace BooksMetadataBaker.Tests;
 public class ComicFilenameParserTests
 {
     // ------------------------------------------------------------------
-    // kavita-manga-comics-agent-guide.md §3 example table — verbatim.
+    // Parser example table — verbatim.
     // ------------------------------------------------------------------
 
     [Theory]
@@ -44,6 +44,20 @@ public class ComicFilenameParserTests
     [InlineData("Series c001-006.cbz", null, "1-6")]
     [InlineData("Series v1-v2.cbz", "1-2", null)]
     public void Ranges_ArePreserved(string fileName, string? expectedVolume, string? expectedChapter)
+    {
+        var parsed = ComicFilenameParser.Parse(fileName);
+
+        Assert.Equal(expectedVolume, parsed.Volume);
+        Assert.Equal(expectedChapter, parsed.Chapter);
+    }
+
+    [Theory]
+    [InlineData("Vinland Saga vols 01-03.cbz", "1-3", null)]   // plural "vols" (e2e: PS Compress-Archive-style name)
+    [InlineData("Series vols. 2.cbz", "2", null)]
+    [InlineData("Series chs 4-6.cbz", null, "4-6")]            // plural "chs"
+    [InlineData("Series chs. 12.cbz", null, "12")]
+    [InlineData("Voltron 5.cbz", null, "5")]                    // "vol" inside a word is NOT a marker
+    public void PluralMarkers_AreRecognized(string fileName, string? expectedVolume, string? expectedChapter)
     {
         var parsed = ComicFilenameParser.Parse(fileName);
 
@@ -136,9 +150,23 @@ public class ComicFilenameParserTests
     }
 
     [Fact]
+    public void TrailingSpMarker_NumberIsNotStolenAsChapter()
+    {
+        // Regression: the bare trailing number fallback used to steal the SP
+        // number ("SP02" -> chapter 2), so an explicit special was saved as a
+        // volume instead ("My Series - Volume 2.cbz").
+        var parsed = ComicFilenameParser.Parse("My Series SP02.cbz");
+
+        Assert.Null(parsed.Volume);
+        Assert.Null(parsed.Chapter);
+        Assert.True(parsed.IsSpecial);
+        Assert.Equal("2", parsed.SpNumber);
+    }
+
+    [Fact]
     public void AnnualKeyword_AloneDoesNotOverrideVolume()
     {
-        // Keywords in a filename alone do not force Special status (§3) —
+        // Keywords in a filename alone do not force Special status —
         // a file with a volume marker is not a special.
         var parsed = ComicFilenameParser.Parse("Series v02 Annual.cbz");
 

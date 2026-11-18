@@ -86,6 +86,9 @@ public class AniListServiceTests
 
         Assert.Equal("Coco Uzuki", meta["Authors"]);
         Assert.Equal("Fall in Love, You False Angels", meta["TitleEnglish"]);
+        // Plain series-level "Title" (english preferred) so the per-field
+        // merge keeps it over Google Books' volume-specific "Title".
+        Assert.Equal("Fall in Love, You False Angels", meta["Title"]);
         Assert.Equal("A sweet romance.", meta["Description"]);
         Assert.Equal("Comedy, Romance", meta["Genres"]);
         Assert.Equal("2023-04-24", meta["StartDate"]);
@@ -108,6 +111,8 @@ public class AniListServiceTests
         var meta = await svc.TryFetchAsync("S", BookType.Manga, CancellationToken.None);
 
         Assert.Equal("Trans One, Edit Two", meta["Authors"]);
+        // English is null here — plain Title falls back to romaji.
+        Assert.Equal("S", meta["Title"]);
     }
 
     [Fact]
@@ -130,5 +135,26 @@ public class AniListServiceTests
         Assert.Empty(meta);
         // No HTTP call should be made for non-manga/light-novel types.
         Assert.Null(handler.LastRequestBody);
+    }
+
+    [Theory]
+    [InlineData("My Book Vol. 3", "My Book")]
+    [InlineData("My Book Vol 3", "My Book")]
+    [InlineData("My Book Volume 3", "My Book")]
+    [InlineData("my_book_volume_12", "my_book")]
+    [InlineData("My Book vol-3", "My Book")]
+    public async Task DottedVolumeMarker_IsStrippedFromSearchVariant(string title, string expectedCleaned)
+    {
+        // Regression: the cleaning regex missed "Vol. 3" (dot after the marker)
+        // and snake/kebab-case markers ("volume_12", "vol-3"), so the fallback
+        // search variant kept the volume number and matched worse.
+        // Both variants miss here (NoMatchJson), so the LAST request body is the
+        // cleaned variant — it must carry the stripped title.
+        var (svc, handler) = Create(NoMatchJson);
+
+        await svc.TryFetchAsync(title, BookType.Manga, CancellationToken.None);
+
+        Assert.NotNull(handler.LastRequestBody);
+        Assert.Contains($"\"search\":\"{expectedCleaned}\"", handler.LastRequestBody);
     }
 }

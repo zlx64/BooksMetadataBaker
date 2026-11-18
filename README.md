@@ -42,7 +42,7 @@ BooksMetadataBaker automatically enhances your Ebook collection by:
 - **CBR**: read via 7-Zip; embedding requires WinRAR (`Tools:RarPath`) — when unavailable the file is still saved and organized, and the upload reports partial success
 - **Raw containers**: `.zip` / `.7z` / `.rar` / `.tar` uploads are accepted and saved as their Kavita equivalent (`.cbz` / `.cb7` / `.cbr` / `.cbt`) — same container technology, so `ComicInfo.xml` is embedded in place without recompression
 - Page counting with cover-image exclusion (`cover`/`!cover`/`folder` at archive root are not pages)
-- Kavita-compatible naming: `<Title> - Volume N.ext`, `<Title> - Chapter N.ext`, and `<Title> SP##.ext` in a `Specials/` subfolder (disable-able) for volumes/chapters/specials
+- Kavita-compatible naming: `<Title> - Volume N.ext` for volume *and* chapter-only files (chapter-only archives default to volume naming), and `<Title> SP##.ext` in a `Specials/` subfolder (disable-able) for specials
 - Filename parsing handles volume/chapter markers, half-chapters (`b`), zero-padded and decimal numbers, and ignores 4-digit years
 
 ### File Organization
@@ -50,6 +50,11 @@ BooksMetadataBaker automatically enhances your Ebook collection by:
 - Kavita-style `series.json` generation (merged + atomic writes)
 - Detailed processing logs per file
 - Concurrent uploads are serialized per file to prevent write races
+
+### Baking Efficiency
+- Metadata fetched from AniList/GoogleBooks/ComicVine is cached per (title, type) for a short TTL — baking 20 volumes of a series triggers one lookup round, not 20
+- The UI uploads device-local files in batched chunks (`POST /api/upload/batch`): one request, one rate-limit permit, and one metadata fetch per chunk instead of per file
+- Lookups where every source came back empty are retried on the next file rather than pinned by the cache
 
 ### Server-Volume File Source
 - Queue files that already live on the server (e.g. a Docker volume mount) instead of uploading them from your own machine
@@ -65,7 +70,8 @@ BooksMetadataBaker automatically enhances your Ebook collection by:
 - Stepped workflow: **1. Book details** (title + segmented type picker with icons) → **2. Ebook files**
 - Whole-window drag & drop (drop anywhere on the page) or browse, with client-side 500 MB size check
 - File-source tabs: **This device** (drag & drop / browse local files) and **Server volume** (browse a mounted folder on the server, select files, choose copy or move)
-- Per-file rows: format badge, predicted saved filename (`Title - Volume N.ext`), phase text
+- Naming hint under the title field: a live preview of the saved filename for the selected type, computed by the server (`/api/upload/preview-names`) so the naming rules have a single source of truth
+- Per-file rows: format badge, phase text
   (Queued → Uploading % → Baking → Baked), inline errors, and expandable applied-metadata details
   (attempts, direct/repair embed, Ghostscript repair, full metadata fields)
 - Sticky bottom action bar: overall progress, baked/failed/running counts, elapsed time,
@@ -190,6 +196,10 @@ All settings can be overridden via environment variables. Defaults are in `appse
 | `MANGA_COMICS_USE_CURLY_BRACE_YEAR` | `false` | When a trailing `(YYYY)` year is parsed from an archive filename, emit `{YYYY}` in the series folder (Kavita strips parentheses, not braces) |
 | `SERVER_FILES_ENABLED` | `true` | Enable the "Server volume" source tab (browse/queue files from a mounted server volume) |
 | `SERVER_FILES_DIR` | *(empty → `ROOT_DIR`)* | Folder to browse on the server, e.g. an "incoming" volume mount; empty falls back to the library root |
+| `METADATA_CACHE_SECONDS` | `300` | How long fetched metadata is cached per (title, type). Baking many volumes of one series then hits the metadata sources once instead of once per file. `0` disables caching. |
+| `UPLOAD_RATE_LIMIT` | `10` | Upload requests allowed per client IP per window |
+| `UPLOAD_RATE_WINDOW_SECONDS` | `60` | Length of the rate-limit window in seconds |
+| `TRUST_PROXY_HEADERS` | `false` | Honor `X-Forwarded-For`/`X-Forwarded-Proto` so per-IP rate limiting counts real clients behind a reverse proxy. Only enable when a trusted proxy fronts the app — a directly exposed instance would let clients spoof their IP. |
 
 Directory values can be **relative** (subfolder of `ROOT_DIR`) or **absolute** (e.g. `/mnt/comics`). When all type directories are absolute, `ROOT_DIR` is not required.
 
@@ -214,11 +224,13 @@ Directory values can be **relative** (subfolder of `ROOT_DIR`) or **absolute** (
     "EbookMetaPath": "ebook-meta",
     "SevenZipPath": "7z",
     "RarPath": "",
-    "SourceOrder": "AniList,GoogleBooks,ComicVine"
+    "SourceOrder": "AniList,GoogleBooks,ComicVine",
+    "MetadataCacheSeconds": 300
   },
   "RateLimiting": {
     "UploadPermitLimit": 10,
-    "UploadWindowSeconds": 60
+    "UploadWindowSeconds": 60,
+    "TrustProxyHeaders": false
   }
 }
 ```
@@ -226,13 +238,16 @@ Directory values can be **relative** (subfolder of `ROOT_DIR`) or **absolute** (
 - `GhostscriptPath` / `EbookMetaPath` / `SevenZipPath` / `RarPath`: executable name or absolute path. A startup log warning is emitted if a tool cannot be found.
 - `SevenZipPath`: used for CB7 read/write and CBR read. A bare name is resolved from `PATH`, trying the configured name first, then `7z`, then `7zz` (the `7zip` package, included in the Docker image, provides `7z` on Debian and `7zz` on newer distros — both are found).
 - `RarPath`: WinRAR `rar` executable. Optional — when empty/unavailable, CBR files are still saved and organized, but `ComicInfo.xml` embedding is skipped and the upload is reported as a partial success.
+- `MetadataCacheSeconds`: how long fetched metadata is cached per (title, type), so baking many volumes of one series fires one lookup instead of one per file. Lookups where every source returned nothing are not cached (they are retried). `0` disables the cache.
 - `MangaComics:Enabled`: set to `false` to reject comic archive uploads (PDF/EPUB keep working).
 - `ServerFiles:Enabled`: set to `false` to hide the "Server volume" source tab and reject `/api/files` requests.
 - `ServerFiles:RootFolder`: the browsable root for the server-volume source. When empty it falls back to `PdfLibrary:RootFolder` (`ROOT_DIR`).
 - `SourceOrder`: priority order for metadata sources (comma-separated type names). A source whose returned `Title` exactly matches the searched title is always preferred.
-- Uploads are rate-limited per client IP (default 10/minute). Rejected requests get HTTP 429 with a
+- Metadata source HTTP calls carry a standard resilience handler (total + per-attempt timeouts, retry with backoff, circuit breaker), so one flaky upstream response no longer fails the whole file.
+- Uploads are rate-limited per client IP (default 10/minute; `UPLOAD_RATE_LIMIT` / `UPLOAD_RATE_WINDOW_SECONDS`). Rejected requests get HTTP 429 with a
   `Retry-After` header and a JSON body (`{"error":"Rate limit exceeded","retryAfterSeconds":N}`)
   so clients can back off and retry automatically.
+- `RateLimiting:TrustProxyHeaders` (`TRUST_PROXY_HEADERS`): set to `true` when a reverse proxy (nginx/Traefik/Caddy) fronts the container, so per-IP rate limiting counts real client IPs from `X-Forwarded-For` instead of throttling everyone as the proxy. Leave off when the app is directly exposed — otherwise clients could spoof the header to dodge the limit.
 
 ## Usage
 
@@ -262,7 +277,7 @@ Parameters:
 
 Ebooks are saved as `<Title> - Volume <N>.<ext>` (Kavita-compatible filename format) inside the type folder / title folder. Re-uploading the same volume replaces the existing file.
 
-Comic archives are named from their filename: volume marker → `<Title> - Volume N.ext`, chapter marker (no volume) → `<Title> - Chapter N.ext`, no markers (or an `SP##` marker) → `<Title> SP##.ext` in a `Specials/` subfolder of the title folder (disable-able via `MangaComics:SpecialsSubfolder`).
+Comic archives are named from their filename: volume marker → `<Title> - Volume N.ext`, chapter marker (no volume) → `<Title> - Volume N.ext` (chapter-only files default to volume naming so Kavita groups them as volumes), no markers (or an `SP##` marker) → `<Title> SP##.ext` in a `Specials/` subfolder of the title folder (disable-able via `MangaComics:SpecialsSubfolder`).
 
 **Response** (camelCase; `format` is a number: 0=Pdf, 1=Epub, 2=Cbz, 3=Cbr, 4=Cb7, 5=Cbt):
 
@@ -289,6 +304,45 @@ Comic archives are named from their filename: volume marker → `<Title> - Volum
 ```
 
 For comic archives, `comicInfoWritten` reports whether `ComicInfo.xml` was embedded and `pageCount` the detected page count; the Calibre-related flags (`directAttemptSuccess`, `repairAttemptSuccess`, `ghostscriptRan`) stay `false` because archives never go through the `ebook-meta` pipeline. A CBR without the WinRAR tool succeeds with `comicInfoWritten: false` and an `errorMessage` explaining the skipped embedding.
+
+### Batch Upload Endpoint
+
+Bake several files of one series in a single request. Metadata is fetched once for the whole batch (per-title cache) and the batch consumes a single rate-limit permit. Files are processed sequentially in request order; a per-file failure does not abort the rest.
+
+```http
+POST /api/upload/batch
+Content-Type: multipart/form-data
+X-Api-Key: <only required when API_KEY is configured>
+
+Parameters:
+- Title (required): Book/series title
+- Type (required): Book | Comic | LightNovel | Manga
+- files (required): one or more PDF/EPUB/comic archive files (repeat the field per file)
+```
+
+- Max 50 files per batch; the 500 MB size limit applies to the batch as a whole.
+- The response shape matches `POST /api/upload`, with one entry per file in `files` (same order as the request).
+- The web UI uses this endpoint automatically, sending device-local files in chunks of up to 5 files (bounded by the total size limit).
+
+### Name Preview Endpoint
+
+Predicts the saved file names for a set of filenames — the web UI's naming hint uses this, so the naming rules live only on the server (no duplicated parser in the client). Pure computation: no filesystem access, no rate limit.
+
+```http
+POST /api/upload/preview-names
+Content-Type: application/json
+X-Api-Key: <only required when API_KEY is configured>
+
+{ "title": "My Series", "type": "Manga", "names": ["My Series v01.cbz", "My Series c53.cbz"] }
+```
+
+Response (aligned with the request order):
+
+```json
+{ "names": ["My Series - Volume 1.cbz", "My Series - Volume 53.cbz"] }
+```
+
+Unmarked archives preview as `Specials/<Title> SP01.ext` (an explicit `SP##` marker is preserved); the real special number is assigned at save time. Numberless ebooks (`1984.pdf`) preview as `<Title>.ext`.
 
 ### Server-Volume Endpoints
 
@@ -376,7 +430,7 @@ Per comic archive:
 
 Kavita itself does **not** read a `series.json` sidecar (an open feature request: Kavita discussion #3812). It reads metadata from:
 
-1. **File names** — this app saves files as `<Title> - Volume <N>.<ext>` / `<Title> - Chapter N.ext` / `<Title> SP##.ext`, which Kavita's filename parsers understand
+1. **File names** — this app saves files as `<Title> - Volume <N>.<ext>` (volume and chapter-only files alike) / `<Title> SP##.ext`, which Kavita's filename parsers understand
 2. **`ComicInfo.xml`** inside cb* archives — embedded at the archive root by this app
 3. **Embedded OPF** inside EPUBs — `ebook-meta` rewrites this, so processed EPUBs carry full series metadata into Kavita
 
@@ -384,7 +438,7 @@ The `series.json` sidecar is therefore a forward-looking artifact for custom too
 
 ### Choosing a Kavita library type
 
-The full reference lives in [`kavita-manga-comics-agent-guide.md`](kavita-manga-comics-agent-guide.md). The short decision:
+The short decision:
 
 | Your collection | Kavita library type | Why |
 |---|---|---|
@@ -415,6 +469,35 @@ Note: Kavita skips folders whose last-write time (minute granularity) hasn't cha
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+### Running tests
+
+```bash
+dotnet test
+```
+
+To run the full suite in a Linux container matching the production image's tooling (7-Zip installed, so the CB7/CBR archive tests run instead of skipping):
+
+```bash
+docker build -f Dockerfile.test -t bmb-tests:linux .
+```
+
+The build succeeds only if all tests pass. CI runs the suite on Linux with the same setup on every push and pull request.
+
+### End-to-end tests (Docker)
+
+`e2e/run-e2e.ps1` runs the **production image** against real files and the live metadata APIs, and verifies results on the container filesystem (folder layout, saved names, embedded `ComicInfo.xml`, `series.json`, sidecars, PDF/EPUB metadata via the bundled Calibre):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1              # full run (builds the image)
+powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1 -SkipBuild  # reuse the existing image
+```
+
+- Real test data: PDF/EPUB files from `-BooksDir` (default `D:\Dev\test_data\books`); comic fixtures are generated on the fly (CBZ, raw ZIP, multi-volume split, specials, image folder, CB7 built in-container with 7-Zip).
+- Live AniList lookups are asserted (e.g. authors, titles, release year).
+- Live Google Books with a real API key (from `-GoogleBooksKey` or the `GOOGLE_BOOKS_KEY` environment variable — never hardcoded in the repo): a keyed search that matches (Ukrainian EPUB title, Book type) must flow through to the saved file and embedded ebook metadata, while a keyed search with zero results must still succeed gracefully. Without a key, T2b is skipped and the keyless Google Books path (quota 429) is exercised instead.
+- Phase 4 restarts the container with `API_KEY` set and verifies 401/200 behavior.
+- Exit code is non-zero on any failure; `-Keep` preserves the container and workspace for inspection.
 
 ## License
 

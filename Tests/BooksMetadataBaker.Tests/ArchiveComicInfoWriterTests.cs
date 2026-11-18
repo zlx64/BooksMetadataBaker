@@ -616,6 +616,28 @@ public sealed class ArchiveComicInfoWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task SplitToCbz_BackslashEntryNames_AreNormalized()
+    {
+        // Windows PowerShell's Compress-Archive stores '\' as the entry
+        // separator. On Linux those entries extract as flat files with a
+        // literal '\' in the name — the split must normalize them so the
+        // plan's '/'-based volume folders resolve. (e2e finding.)
+        var writer = CreateWriter();
+        var src = CreateCbz(Path.Combine(_dir, "backslash.cbz"),
+            ("Series v1\\001.png", null), ("Series v1\\002.png", null),
+            ("Series v2\\001.png", null));
+
+        var plan = PlanFor(("1", "Series v1/"), ("2", "Series v2/"));
+        var (ok, newPaths, err) = await writer.SplitToCbzAsync(
+            src, plan, ["<v1/>", "<v2/>"], _dir, vol => $"Series - Volume {vol}.cbz", CancellationToken.None);
+
+        Assert.True(ok, err);
+        Assert.Equal(2, newPaths.Count);
+        using var zip1 = ZipFile.OpenRead(newPaths[0]);
+        Assert.Equal(["001.png", "002.png", "ComicInfo.xml"], zip1.Entries.Select(e => e.FullName).OrderBy(n => n).ToList());
+    }
+
+    [Fact]
     public async Task SplitToCbz_FailureLeavesSourceIntactAndNoPartialOutputs()
     {
         var writer = CreateWriter();
