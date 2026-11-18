@@ -192,16 +192,28 @@ public class FilesController(IUploadProcessingService processor, IConfiguration 
             var name = Path.GetFileName(dir);
             if (name.StartsWith('.')) continue;
             var hasImages = imageFoldersEnabled && ImageFolderArchiver.HasDirectImageFiles(dir);
-            entries.Add(new ServerFileEntry(name, ToRelative(rootFull, dir), true, 0, hasImages, hasImages));
+            string? lastWrite;
+            try
+            {
+                lastWrite = new DirectoryInfo(dir).LastWriteTimeUtc.ToString("o");
+            }
+            catch
+            {
+                lastWrite = null; // vanished between enumeration and stat
+            }
+            entries.Add(new ServerFileEntry(name, ToRelative(rootFull, dir), true, 0, hasImages, hasImages, lastWrite));
         }
         foreach (var file in Directory.EnumerateFiles(dirFull))
         {
             var name = Path.GetFileName(file);
             if (name.StartsWith('.')) continue;
             long size;
+            string? lastWrite;
             try
             {
-                size = new FileInfo(file).Length;
+                var info = new FileInfo(file);
+                size = info.Length;
+                lastWrite = info.LastWriteTimeUtc.ToString("o");
             }
             catch
             {
@@ -210,7 +222,8 @@ public class FilesController(IUploadProcessingService processor, IConfiguration 
             var ext = Path.GetExtension(file).ToLowerInvariant();
             entries.Add(new ServerFileEntry(
                 name, ToRelative(rootFull, file), false, size,
-                selectableExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)));
+                selectableExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase),
+                LastWriteTime: lastWrite));
         }
         var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         return entries

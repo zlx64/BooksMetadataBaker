@@ -10,4 +10,5 @@ public sealed record ServerFileEntry(
     bool IsDir,
     long Size,
     bool Selectable,
-    bool HasImages = false);
+    bool HasImages = false,
+    string? LastWriteTime = null);

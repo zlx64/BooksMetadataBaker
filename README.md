@@ -197,7 +197,7 @@ All settings can be overridden via environment variables. Defaults are in `appse
 | `SERVER_FILES_ENABLED` | `true` | Enable the "Server volume" source tab (browse/queue files from a mounted server volume) |
 | `SERVER_FILES_DIR` | *(empty → `ROOT_DIR`)* | Folder to browse on the server, e.g. an "incoming" volume mount; empty falls back to the library root |
 | `METADATA_CACHE_SECONDS` | `300` | How long fetched metadata is cached per (title, type). Baking many volumes of one series then hits the metadata sources once instead of once per file. `0` disables caching. |
-| `UPLOAD_RATE_LIMIT` | `10` | Upload requests allowed per client IP per window |
+| `UPLOAD_RATE_LIMIT` | `50` | Upload requests allowed per client IP per window |
 | `UPLOAD_RATE_WINDOW_SECONDS` | `60` | Length of the rate-limit window in seconds |
 | `TRUST_PROXY_HEADERS` | `false` | Honor `X-Forwarded-For`/`X-Forwarded-Proto` so per-IP rate limiting counts real clients behind a reverse proxy. Only enable when a trusted proxy fronts the app — a directly exposed instance would let clients spoof their IP. |
 
@@ -244,7 +244,7 @@ Directory values can be **relative** (subfolder of `ROOT_DIR`) or **absolute** (
 - `ServerFiles:RootFolder`: the browsable root for the server-volume source. When empty it falls back to `PdfLibrary:RootFolder` (`ROOT_DIR`).
 - `SourceOrder`: priority order for metadata sources (comma-separated type names). A source whose returned `Title` exactly matches the searched title is always preferred.
 - Metadata source HTTP calls carry a standard resilience handler (total + per-attempt timeouts, retry with backoff, circuit breaker), so one flaky upstream response no longer fails the whole file.
-- Uploads are rate-limited per client IP (default 10/minute; `UPLOAD_RATE_LIMIT` / `UPLOAD_RATE_WINDOW_SECONDS`). Rejected requests get HTTP 429 with a
+- Uploads are rate-limited per client IP (default 50/minute; `UPLOAD_RATE_LIMIT` / `UPLOAD_RATE_WINDOW_SECONDS`). Rejected requests get HTTP 429 with a
   `Retry-After` header and a JSON body (`{"error":"Rate limit exceeded","retryAfterSeconds":N}`)
   so clients can back off and retry automatically.
 - `RateLimiting:TrustProxyHeaders` (`TRUST_PROXY_HEADERS`): set to `true` when a reverse proxy (nginx/Traefik/Caddy) fronts the container, so per-IP rate limiting counts real client IPs from `X-Forwarded-For` instead of throttling everyone as the proxy. Leave off when the app is directly exposed — otherwise clients could spoof the header to dodge the limit.
@@ -489,11 +489,11 @@ The build succeeds only if all tests pass. CI runs the suite on Linux with the s
 `e2e/run-e2e.ps1` runs the **production image** against real files and the live metadata APIs, and verifies results on the container filesystem (folder layout, saved names, embedded `ComicInfo.xml`, `series.json`, sidecars, PDF/EPUB metadata via the bundled Calibre):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1              # full run (builds the image)
-powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1 -SkipBuild  # reuse the existing image
+powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1 -BooksDir <folder>             # full run (builds the image)
+powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1 -BooksDir <folder> -SkipBuild  # reuse the existing image
 ```
 
-- Real test data: PDF/EPUB files from `-BooksDir` (default `D:\Dev\test_data\books`); comic fixtures are generated on the fly (CBZ, raw ZIP, multi-volume split, specials, image folder, CB7 built in-container with 7-Zip).
+- Real test data: PDF/EPUB files from `-BooksDir` (or the `BMB_E2E_BOOKS_DIR` environment variable) — a folder containing the 3 Grimgar PDFs and the Ukrainian EPUB; no default, so no local path is hardcoded in the repo. Comic fixtures are generated on the fly (CBZ, raw ZIP, multi-volume split, specials, image folder, CB7 built in-container with 7-Zip).
 - Live AniList lookups are asserted (e.g. authors, titles, release year).
 - Live Google Books with a real API key (from `-GoogleBooksKey` or the `GOOGLE_BOOKS_KEY` environment variable — never hardcoded in the repo): a keyed search that matches (Ukrainian EPUB title, Book type) must flow through to the saved file and embedded ebook metadata, while a keyed search with zero results must still succeed gracefully. Without a key, T2b is skipped and the keyless Google Books path (quota 429) is exercised instead.
 - Phase 4 restarts the container with `API_KEY` set and verifies 401/200 behavior.

@@ -72,7 +72,7 @@ public static class ServiceConfiguration
 
             options.AddFixedWindowLimiter("upload", o =>
             {
-                o.PermitLimit = int.Parse(configuration["RateLimiting:UploadPermitLimit"] ?? "10", NumberStyles.Integer, CultureInfo.InvariantCulture);
+                o.PermitLimit = int.Parse(configuration["RateLimiting:UploadPermitLimit"] ?? "50", NumberStyles.Integer, CultureInfo.InvariantCulture);
                 o.Window = TimeSpan.FromSeconds(windowSeconds);
                 o.QueueLimit = 0;
             });

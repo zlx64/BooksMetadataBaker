@@ -373,6 +373,46 @@ input[type="text"]:hover:not(:disabled), input[type="password"]:hover:not(:disab
 input::placeholder { color: var(--soft); opacity: .75; }
 input.invalid { border-color: var(--danger); }
 
+.apikey-wrap { position: relative; }
+.apikey-wrap input { padding-right: 2.4rem; }
+.apikey-toggle {
+  position: absolute;
+  right: .3rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px; height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-s);
+  color: var(--soft);
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.apikey-toggle svg { width: 16px; height: 16px; fill: currentColor; }
+.apikey-toggle:hover { color: var(--accent); background: var(--accent-soft); }
+
+.title-wrap { position: relative; }
+.title-wrap input { padding-right: 2.4rem; }
+.title-clear {
+  position: absolute;
+  right: .3rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px; height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-s);
+  color: var(--soft);
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.title-clear svg { width: 14px; height: 14px; fill: currentColor; }
+.title-clear:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+
 input:focus-visible, select:focus-visible, button:focus-visible,
 label[type-opt]:focus-within, .file-main:focus-visible, .dropzone:focus-within {
   outline: 2px solid var(--accent);
@@ -551,6 +591,33 @@ label[type-opt]:focus-within, .file-main:focus-visible, .dropzone:focus-within {
 .sb-nav svg { width: 15px; height: 15px; fill: currentColor; }
 .sb-nav:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .sb-nav:disabled { opacity: .45; cursor: not-allowed; }
+.sb-selectall {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  margin-left: .15rem;
+  font-size: .78rem;
+  color: var(--soft);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.sb-selectall input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+.sb-selectall.off { opacity: .45; cursor: not-allowed; }
+.sb-sort {
+  flex: 0 0 auto;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  color: var(--soft);
+  font-size: .74rem;
+  font-family: inherit;
+  padding: .25rem .2rem;
+  cursor: pointer;
+  transition: border-color .15s ease;
+}
+.sb-sort:hover { border-color: var(--border-strong); }
 .sb-path {
   flex: 1 1 auto;
   min-width: 0;
@@ -1008,6 +1075,7 @@ label[type-opt]:focus-within, .file-main:focus-visible, .dropzone:focus-within {
 .ab-mini .fail { color: var(--danger); font-weight: 600; }
 .ab-mini .run { color: var(--accent); font-weight: 600; }
 .ab-mini .elapsed { font-variant-numeric: tabular-nums; }
+.ab-mini .eta { opacity: .85; }
 .ab-bar { height: 8px; }
 
 .ab-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; justify-content: flex-end; }
@@ -1130,6 +1198,9 @@ button.secondary.danger:hover:not(:disabled) { background: var(--danger-soft); b
   .ab-actions button.primary { flex: 1 1 100%; justify-content: center; }
   .toasts { top: auto; bottom: 8.5rem; right: .9rem; left: .9rem; max-width: none; }
   .brand-sub { display: none; }
+  /* Server toolbar: keep it compact — Select All becomes icon-only (tooltip remains). */
+  .sb-selectall { padding: .3rem; }
+  .sb-selectall span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

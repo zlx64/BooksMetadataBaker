@@ -228,6 +228,11 @@ public class FilesControllerTests
             Assert.Equal(["sub", "a vol01.cbz", "notes.txt"], entries.Select(e => e.Name).ToArray());
             Assert.True(entries.Single(e => e.Name == "a vol01.cbz").Selectable);
             Assert.False(entries.Single(e => e.Name == "notes.txt").Selectable);
+            foreach (var entry in entries)
+            {
+                Assert.NotNull(entry.LastWriteTime);
+                Assert.True(DateTime.TryParse(entry.LastWriteTime, out _));
+            }
         }
         finally
         {

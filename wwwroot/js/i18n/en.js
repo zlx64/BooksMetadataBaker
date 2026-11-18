@@ -50,7 +50,10 @@
         apiKey: 'API key',
         apiKeyRequired: '— required by this server',
         apiKeyPlaceholder: 'Your server API key',
-        apiKeyHint: 'Stored safely only in this browser (localStorage).'
+        apiKeyHint: 'Stored safely only in this browser (localStorage).',
+        showApiKey: 'Show API key',
+        hideApiKey: 'Hide API key',
+        clearTitle: 'Clear title'
       },
       types: {
         Book: 'Book',
@@ -84,14 +87,21 @@
         up: 'Up one folder',
         root: 'root',
         refresh: 'Refresh',
+        selectAll: 'Select all',
+        sortBy: 'Sort by',
+        sortName: 'Name',
+        sortSize: 'Size',
+        sortDate: 'Date',
         loading: 'Loading folder…',
         empty: 'This folder is empty.',
         moveOriginals: 'Move originals into the library (source files are deleted)',
+        confirmMoveOriginals: 'Move originals into the library: source files will be deleted from the server. Continue?',
         addSelected: 'Add {n} file to queue | Add {n} files to queue',
         openFolder: 'Open folder'
       },
       actionbar: {
         done: '{done} of {total} completed',
+        eta: 'about {time} left',
         baked: '{n} baked',
         failed: '{n} needs attention',
         running: '{n} in progress',

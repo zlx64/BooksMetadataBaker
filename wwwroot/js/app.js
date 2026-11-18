@@ -22,7 +22,7 @@
   const XHR_TIMEOUT_MS = 30 * 60 * 1000;        // safety net so the UI never hangs forever
   const THROTTLE_MAX_RETRIES = 3;
   const THROTTLE_DEFAULT_WAIT_S = 30;
-  const LS = { apiKey: 'bmb.apiKey', type: 'bmb.type', theme: 'bmb.theme', locale: 'bmb.locale' };
+  const LS = { apiKey: 'bmb.apiKey', type: 'bmb.type', theme: 'bmb.theme', locale: 'bmb.locale', serverPath: 'bmb.serverPath', serverSort: 'bmb.serverSort' };
   const ALLOWED_EXTS = ['pdf', 'epub', 'cbz', 'cbr', 'cb7', 'cbt', 'zip', 'rar', '7z', 'tar'];
   const COMIC_EXTS = ['cbz', 'cbr', 'cb7', 'cbt', 'zip', 'rar', '7z', 'tar'];
   const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'tiff', 'tif', 'heic', 'heif'];
@@ -171,6 +171,7 @@
       const titleInput = ref(null);
       const type = ref(TYPES.some(t => t.value === lsGet(LS.type)) ? lsGet(LS.type) : 'LightNovel');
       const apiKey = ref(lsGet(LS.apiKey));
+      const apiKeyVisible = ref(false);
       const authRequired = ref(true); // safe fallback until the probe says otherwise
       const theme = ref(['light', 'dark', 'auto'].includes(lsGet(LS.theme)) ? lsGet(LS.theme) : 'light');
 
@@ -195,6 +196,8 @@
       const serverError = ref(null);
       const serverSelected = reactive(new Set()); // relative paths
       const serverMoveOriginals = ref(false);
+      const serverSort = ref(['name', 'size', 'date'].includes(lsGet(LS.serverSort)) ? lsGet(LS.serverSort) : 'name');
+      function saveServerSort() { lsSet(LS.serverSort, serverSort.value); }
       let serverLoadedOnce = false;
 
       let uidSeq = 0;
@@ -301,6 +304,15 @@
         return t('actionbar.bakeAll');
       });
       const elapsedText = computed(() => busy.value ? formatElapsed(now.value - elapsedStart) : '');
+      // ETA from the observed wall-clock rate (wall clock includes 429 waits,
+      // so the estimate stays honest). Needs >= 2 finished files to settle.
+      const etaText = computed(() => {
+        if (!busy.value || doneCount.value < 2) return '';
+        const remaining = pendingFiles.length - doneCount.value;
+        if (remaining <= 0) return '';
+        const perFile = (now.value - elapsedStart) / doneCount.value;
+        return t('actionbar.eta', { time: formatElapsed(perFile * remaining) });
+      });
       const serverPathSegments = computed(() => serverPath.value ? serverPath.value.split('/') : []);
       const srStatus = computed(() => {
         if (!pendingFiles.length) return '';
@@ -357,15 +369,18 @@
           if (!res.ok) {
             serverEntries.value = [];
             serverError.value = await httpErrorText(res);
-            return;
+            return false;
           }
           const data = await res.json();
           serverPath.value = pick(data, 'path', 'Path') || '';
           serverEntries.value = pick(data, 'entries', 'Entries') || [];
           serverSelected.clear();
+          lsSet(LS.serverPath, serverPath.value); // remember for next visit
+          return true;
         } catch {
           serverEntries.value = [];
           serverError.value = t('errors.network');
+          return null; // network failure — caller must not fall back to root
         } finally {
           serverLoading.value = false;
         }
@@ -375,7 +390,15 @@
         sourceTab.value = 'server';
         if (!serverLoadedOnce) {
           serverLoadedOnce = true;
-          loadServerDir('');
+          const last = lsGet(LS.serverPath);
+          if (last) {
+            // Resume where the user left off; if that path is gone (folder
+            // deleted/renamed), fall back to root. Network errors (null) keep
+            // the visible error instead of silently reloading root.
+            loadServerDir(last).then(ok => { if (ok === false) loadServerDir(''); });
+          } else {
+            loadServerDir('');
+          }
         }
       }
       function serverUp() {
@@ -390,9 +413,55 @@
         else serverSelected.delete(entry.path);
       }
 
+      // "Select all" — only entries the server marked selectable (supported
+      // file extensions, image folders with direct images) can be selected.
+      const serverSelectAllInput = ref(null);
+      const serverSelectable = computed(() => serverEntries.value.filter(e => e.selectable));
+      const serverSelectableCount = computed(() => serverSelectable.value.length);
+      const serverSelectAllChecked = computed(() =>
+        serverSelectable.value.length > 0 && serverSelectable.value.every(e => serverSelected.has(e.path)));
+      watch([serverSelectAllChecked, serverEntries], () => {
+        // Partial selection -> indeterminate state on the checkbox.
+        if (serverSelectAllInput.value) {
+          const selected = serverSelectable.value.filter(e => serverSelected.has(e.path)).length;
+          serverSelectAllInput.value.indeterminate = selected > 0 && !serverSelectAllChecked.value;
+        }
+      });
+      function toggleServerSelectAll(checked) {
+        if (checked) {
+          for (const e of serverSelectable.value) serverSelected.add(e.path);
+        } else {
+          serverSelected.clear();
+        }
+      }
+
+      // Summed size of the selected files (image folders have no size on the
+      // server, so they contribute nothing; 0 hides the size in the button).
+      const serverSelectedSize = computed(() =>
+        serverEntries.value.reduce((sum, e) =>
+          (serverSelected.has(e.path) && !e.isDir && e.selectable) ? sum + (e.size || 0) : sum, 0));
+
+      // Client-side re-sort of the listing (the server always returns dirs
+      // first, name order). Folders stay on top for size/date sorts.
+      const serverSortedEntries = computed(() => {
+        const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        if (serverSort.value === 'name') return serverEntries.value;
+        const arr = [...serverEntries.value];
+        if (serverSort.value === 'size') {
+          arr.sort((a, b) => (b.isDir - a.isDir) || ((b.size || 0) - (a.size || 0)) || byName(a, b));
+        } else { // date (newest first)
+          arr.sort((a, b) => (b.isDir - a.isDir) ||
+            ((new Date(b.lastWriteTime || 0) - new Date(a.lastWriteTime || 0)) || byName(a, b)));
+        }
+        return arr;
+      });
+
       function addServerFiles() {
         const chosen = serverEntries.value.filter(e => serverSelected.has(e.path) && (!e.isDir || e.hasImages));
         if (!chosen.length) return;
+        // "Move originals" deletes the source files on the server — confirm before
+        // the (irreversible) intent is captured into the queue items.
+        if (serverMoveOriginals.value && !confirm(t('server.confirmMoveOriginals'))) return;
         const existing = new Set(pendingFiles.map(f => f.dedupeKey));
         let added = 0;
         for (const e of chosen) {
@@ -1092,10 +1161,26 @@
       function saveApiKey() { lsSet(LS.apiKey, apiKey.value); }
       function saveType() { lsSet(LS.type, type.value); }
 
+      function clearTitle() {
+        title.value = '';
+        titleTouched.value = false;
+        if (titleInput.value) titleInput.value.focus();
+      }
+
       function onKeydown(e) {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           start();
+        } else if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+          // Select all in the server browser (file-manager muscle memory),
+          // but never while typing in a text field.
+          const tag = ((e.target && e.target.tagName) || '').toLowerCase();
+          if (sourceTab.value === 'server' && serverEnabled.value &&
+              serverSelectable.value.length &&
+              tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+            e.preventDefault();
+            toggleServerSelectAll(true);
+          }
         }
       }
 
@@ -1133,16 +1218,18 @@
       return {
         types: TYPES,
         locale, setLocale, locales: BMB_I18N.locales,
-        title, titleTouched, titleInput, type, apiKey, authRequired, theme,
+        title, titleTouched, titleInput, type, apiKey, apiKeyVisible, authRequired, theme,
         filesInput, imageFolderInput, pendingFiles, busy, windowDrag, lastIgnored,
         toasts, year,
         sourceTab, serverEnabled, serverRoot, serverPath, serverPathSegments,
         serverEntries, serverLoading, serverError, serverSelected, serverMoveOriginals,
+        serverSelectAllInput, serverSelectAllChecked, serverSelectableCount, serverSelectedSize,
+        serverSort, serverSortedEntries, saveServerSort,
         typeLabel, isComicType, nameHint, canSubmit, pendingCount, successCount, failCount, runningCount,
-        doneCount, overallPct, primaryLabel, elapsedText, srStatus,
+        doneCount, overallPct, primaryLabel, elapsedText, etaText, srStatus,
         maxConcurrent: MAX_CONCURRENT,
-        onFiles, openImageFolderPicker, onImageFolder, dragEnter, dragLeave, onDrop,
-        openServerTab, loadServerDir, serverUp, serverGoRoot, serverOpenDir, toggleServerEntry, addServerFiles,
+        onFiles, openImageFolderPicker, onImageFolder, dragEnter, dragLeave, onDrop, clearTitle,
+        openServerTab, loadServerDir, serverUp, serverGoRoot, serverOpenDir, toggleServerEntry, toggleServerSelectAll, addServerFiles,
         start, cancelAll, retryFailed, clearFinished, removeFile, toggleDetails, toggleError,
         formatSize, extOf, statusLabel: s => statusLabel(t, s), phaseText, fileAriaLabel,
         hasDetails, detailsOf, factsOf,

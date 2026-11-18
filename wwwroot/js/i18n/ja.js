@@ -50,7 +50,10 @@
         apiKey: 'APIキー',
         apiKeyRequired: '— このサーバーで必須です',
         apiKeyPlaceholder: 'サーバーAPIキー',
-        apiKeyHint: 'このブラウザ内（localStorage）にのみ安全に保存されます。'
+        apiKeyHint: 'このブラウザ内（localStorage）にのみ安全に保存されます。',
+        showApiKey: 'APIキーを表示',
+        hideApiKey: 'APIキーを非表示',
+        clearTitle: 'タイトルをクリア'
       },
       types: {
         Book: '書籍',
@@ -83,13 +86,20 @@
         up: '上一階層へ',
         root: 'ルート',
         refresh: '更新',
+        selectAll: 'すべて選択',
+        sortBy: '並び替え',
+        sortName: '名前',
+        sortSize: 'サイズ',
+        sortDate: '日付',
         loading: 'フォルダーを読み込み中…',
         empty: 'このフォルダーは空です。',
         moveOriginals: '元のファイルをライブラリへ移動する（元のファイルは削除されます）',
+        confirmMoveOriginals: '元のファイルをライブラリへ移動します。元のファイルはサーバーから削除されます。続行しますか？',
         addSelected: '選択した{n}件をキューに追加'
       },
       actionbar: {
         done: '{total} 件中 {done} 件完了',
+        eta: '残り約{time}',
         baked: '{n} 件焼き上がり',
         failed: '{n} 件の確認が必要',
         running: '{n} 件処理中',

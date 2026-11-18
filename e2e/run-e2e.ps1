@@ -8,15 +8,18 @@
 # series.json, sidecars, and embedded PDF metadata (via the bundled Calibre).
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1
-#   powershell -File e2e\run-e2e.ps1 -Keep   # keep container + workspace on failure
-#   powershell -File e2e\run-e2e.ps1 -SkipBuild
+#   powershell -ExecutionPolicy Bypass -File e2e\run-e2e.ps1 -BooksDir <folder>
+#   powershell -File e2e\run-e2e.ps1 -BooksDir <folder> -Keep   # keep on failure
+#   powershell -File e2e\run-e2e.ps1 -BooksDir <folder> -SkipBuild
+# (or set the BMB_E2E_BOOKS_DIR environment variable instead of -BooksDir)
 #
-# Requirements: Docker Desktop running; D:\ (or the project drive) shared
-# with Docker. Test books default to D:\Dev\test_data\books (-BooksDir).
+# Requirements: Docker Desktop running; the books folder's drive shared with
+# Docker. Test books: a folder containing the 3 Grimgar PDFs and the Ukrainian
+# EPUB (-BooksDir or BMB_E2E_BOOKS_DIR — no default, so no local path is baked
+# into the repo).
 # ---------------------------------------------------------------------------
 param(
-    [string]$BooksDir = "D:\Dev\test_data\books",
+    [string]$BooksDir = $env:BMB_E2E_BOOKS_DIR,
     [string]$Port = "18081",
     # Google Books API key: pass via -GoogleBooksKey or the GOOGLE_BOOKS_KEY
     # environment variable. Never hardcode real keys in the repo; without a
@@ -187,8 +190,11 @@ function Read-ComicInfoInContainer($cbzPath) {
 try {
     Write-Host "== Books Metadata Baker e2e (Docker) ==" -ForegroundColor Cyan
 
+    if (-not $BooksDir) {
+        throw "No test-books folder: pass -BooksDir <folder> or set the BMB_E2E_BOOKS_DIR environment variable (a folder containing the Grimgar PDFs and the Ukrainian EPUB)"
+    }
     if (-not (Test-Path (Join-Path $BooksDir "Grimgar of Fantasy and Ash - Volume 1.pdf"))) {
-        throw "Test data not found: $BooksDir"
+        throw "Test data not found in: $BooksDir"
     }
 
     # Remove a leftover container first — it holds bind-mount locks into $Work.

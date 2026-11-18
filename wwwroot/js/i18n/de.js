@@ -50,7 +50,10 @@
         apiKey: 'API-Schlüssel',
         apiKeyRequired: '— von diesem Server benötigt',
         apiKeyPlaceholder: 'Dein Server-API-Schlüssel',
-        apiKeyHint: 'Sicher nur in diesem Browser gespeichert (localStorage).'
+        apiKeyHint: 'Sicher nur in diesem Browser gespeichert (localStorage).',
+        showApiKey: 'API-Schlüssel anzeigen',
+        hideApiKey: 'API-Schlüssel verbergen',
+        clearTitle: 'Titel löschen'
       },
       types: {
         Book: 'Buch',
@@ -83,13 +86,20 @@
         up: 'Ein Ordner höher',
         root: 'Stamm',
         refresh: 'Aktualisieren',
+        selectAll: 'Alle auswählen',
+        sortBy: 'Sortieren nach',
+        sortName: 'Name',
+        sortSize: 'Größe',
+        sortDate: 'Datum',
         loading: 'Ordner wird geladen …',
         empty: 'Dieser Ordner ist leer.',
         moveOriginals: 'Originaldateien in die Bibliothek verschieben (Quelldateien werden gelöscht)',
+        confirmMoveOriginals: 'Originaldateien in die Bibliothek verschieben: Die Quelldateien werden vom Server gelöscht. Fortfahren?',
         addSelected: 'Füge {n} Datei zur Warteschlange hinzu | Füge {n} Dateien zur Warteschlange hinzu'
       },
       actionbar: {
         done: '{done} von {total} fertig',
+        eta: 'noch ca. {time}',
         baked: '{n} gebacken',
         failed: '{n} benötigt Aufmerksamkeit',
         running: '{n} läuft',

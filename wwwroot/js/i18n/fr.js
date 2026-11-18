@@ -51,7 +51,10 @@
         apiKey: 'Clé API',
         apiKeyRequired: '— requise par ce serveur',
         apiKeyPlaceholder: 'Votre clé API serveur',
-        apiKeyHint: 'Stockée en toute sécurité dans ce navigateur uniquement (localStorage).'
+        apiKeyHint: 'Stockée en toute sécurité dans ce navigateur uniquement (localStorage).',
+        showApiKey: 'Afficher la clé API',
+        hideApiKey: 'Masquer la clé API',
+        clearTitle: 'Effacer le titre'
       },
       types: {
         Book: 'Livre',
@@ -84,13 +87,20 @@
         up: 'Remonter d’un dossier',
         root: 'racine',
         refresh: 'Actualiser',
+        selectAll: 'Tout sélectionner',
+        sortBy: 'Trier par',
+        sortName: 'Nom',
+        sortSize: 'Taille',
+        sortDate: 'Date',
         loading: 'Chargement du dossier…',
         empty: 'Ce dossier est vide.',
         moveOriginals: 'Déplacer les originaux vers la bibliothèque (les fichiers sources sont supprimés)',
+        confirmMoveOriginals: 'Déplacer les originaux vers la bibliothèque : les fichiers sources seront supprimés du serveur. Continuer ?',
         addSelected: 'Ajouter {n} fichier à la file | Ajouter {n} fichiers à la file'
       },
       actionbar: {
         done: '{done} sur {total} terminés',
+        eta: 'reste ~{time}',
         baked: '{n} cuit',
         failed: '{n} demande une attention',
         running: '{n} en cours',

@@ -74,11 +74,18 @@
                 <form class="details-form" @submit.prevent="start" novalidate>
                     <div class="field">
                         <label for="title">{{ $t('step1.title') }}</label>
-                        <input id="title" ref="titleInput" type="text" v-model.trim="title"
-                               :class="{invalid: titleTouched && !title}"
-                               :placeholder="$t('step1.titlePlaceholder')"
-                               autocomplete="off" spellcheck="false"
-                               @blur="titleTouched = true" />
+                        <div class="title-wrap">
+                            <input id="title" ref="titleInput" type="text" v-model.trim="title"
+                                   :class="{invalid: titleTouched && !title}"
+                                   :placeholder="$t('step1.titlePlaceholder')"
+                                   autocomplete="off" spellcheck="false"
+                                   @blur="titleTouched = true" />
+                            <button v-if="title" type="button" class="title-clear"
+                                    :title="$t('step1.clearTitle')" :aria-label="$t('step1.clearTitle')"
+                                    @click="clearTitle">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z"/></svg>
+                            </button>
+                        </div>
                         <p v-if="titleTouched && !title" class="field-err" role="alert">{{ $t('step1.titleRequired') }}</p>
                         <i18n-t v-else keypath="step1.hint" tag="p" class="field-hint">
                             <template #type><strong>{{ typeLabel }}</strong></template>
@@ -98,8 +105,17 @@
 
                     <div class="field" v-if="authRequired">
                         <label for="apikey">{{ $t('step1.apiKey') }} <span class="opt">{{ $t('step1.apiKeyRequired') }}</span></label>
-                        <input id="apikey" type="password" v-model="apiKey" @input="saveApiKey"
-                               autocomplete="new-password" :placeholder="$t('step1.apiKeyPlaceholder')" />
+                        <div class="apikey-wrap">
+                            <input id="apikey" :type="apiKeyVisible ? 'text' : 'password'" v-model="apiKey" @input="saveApiKey"
+                                   autocomplete="new-password" :placeholder="$t('step1.apiKeyPlaceholder')" />
+                            <button type="button" class="apikey-toggle"
+                                    :title="apiKeyVisible ? $t('step1.hideApiKey') : $t('step1.showApiKey')"
+                                    :aria-label="apiKeyVisible ? $t('step1.hideApiKey') : $t('step1.showApiKey')"
+                                    @click="apiKeyVisible = !apiKeyVisible">
+                                <svg v-if="apiKeyVisible" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 0 1 5 5c0 .65-.13 1.26-.36 1.83l2.92 2.92A11.82 11.82 0 0 0 23 12c-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.8 11.8 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55A3 3 0 0 0 12 15a3 3 0 0 0 2.65-1.61l1.66 1.66c-.87.52-1.86.81-2.91.81a5 5 0 0 1-5-5c0-1.05.29-2.04.81-2.91l.42.42A2.97 2.97 0 0 0 7.53 9.8zM12 13a1 1 0 1 1 0-2 1 1 0 0 1 0 2z"/></svg>
+                                <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+                            </button>
+                        </div>
                         <p class="field-hint">{{ $t('step1.apiKeyHint') }}</p>
                     </div>
                 </form>
@@ -175,6 +191,19 @@
                                 :title="$t('server.refresh')" :aria-label="$t('server.refresh')" @click="loadServerDir(serverPath)">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
                         </button>
+                        <select class="sb-sort" :aria-label="$t('server.sortBy')" v-model="serverSort" @change="saveServerSort">
+                            <option value="name">{{ $t('server.sortName') }}</option>
+                            <option value="size">{{ $t('server.sortSize') }}</option>
+                            <option value="date">{{ $t('server.sortDate') }}</option>
+                        </select>
+                        <label class="sb-selectall" :class="{off: !serverSelectableCount}"
+                               :title="$t('server.selectAll')" :aria-label="$t('server.selectAll')">
+                            <input ref="serverSelectAllInput" type="checkbox"
+                                   :checked="serverSelectAllChecked"
+                                   :disabled="!serverSelectableCount"
+                                   @change="toggleServerSelectAll($event.target.checked)" />
+                            <span>{{ $t('server.selectAll') }}</span>
+                        </label>
                     </div>
 
                     <p v-if="serverError" class="hint warn" role="alert">{{ serverError }}</p>
@@ -182,7 +211,7 @@
                     <p v-else-if="!serverEntries.length" class="hint">{{ $t('server.empty') }}</p>
 
                     <ul v-else class="sb-list">
-                        <li v-for="e in serverEntries" :key="e.path">
+                        <li v-for="e in serverSortedEntries" :key="e.path">
                             <div v-if="e.isDir && e.hasImages"
                                  class="sb-entry sb-dir sb-dir-selectable"
                                  :class="{selected: serverSelected.has(e.path)}">
@@ -190,7 +219,10 @@
                                        :aria-label="e.name"
                                        @change="toggleServerEntry(e, $event.target.checked)" />
                                 <svg class="sb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>
-                                <span class="sb-name" :title="e.name" @click="serverOpenDir(e)">{{ e.name }}</span>
+                                <span class="sb-name" role="button" tabindex="0" :title="e.name"
+                                      @click="serverOpenDir(e)"
+                                      @keydown.enter.prevent="serverOpenDir(e)"
+                                      @keydown.space.prevent="serverOpenDir(e)">{{ e.name }}</span>
                                 <button type="button" class="sb-open"
                                         :title="$t('server.openFolder')" :aria-label="$t('server.openFolder')"
                                         @click.stop="serverOpenDir(e)">
@@ -217,7 +249,7 @@
                             <span>{{ $t('server.moveOriginals') }}</span>
                         </label>
                         <button type="button" class="secondary" :disabled="!serverSelected.size" @click="addServerFiles">
-                            {{ $t('server.addSelected', serverSelected.size) }}
+                            {{ $t('server.addSelected', serverSelected.size) }}<template v-if="serverSelectedSize"> · {{ formatSize(serverSelectedSize) }}</template>
                         </button>
                     </div>
                 </div>
@@ -318,6 +350,7 @@
                             <span v-if="failCount" class="fail">{{ $t('actionbar.failed', failCount) }}</span>
                             <span v-if="runningCount" class="run">{{ $t('actionbar.running', runningCount) }}</span>
                             <span v-if="busy" class="elapsed">{{ elapsedText }}</span>
+                            <span v-if="etaText" class="elapsed eta">{{ etaText }}</span>
                         </span>
                     </div>
                     <div class="bar-wrap ab-bar" role="progressbar" aria-label="Overall progress"
