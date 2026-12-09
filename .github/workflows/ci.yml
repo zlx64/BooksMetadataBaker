@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
   CONFIGURATION: Release
 
 jobs:
@@ -73,8 +73,25 @@ jobs:
           context: .
           push: false
           tags: books-metadata-baker:ci-validate
+          load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Building is not enough: a runtime/TFM mismatch (e.g. a .NET base image
+      # bump without retargeting the app) only shows up when the app starts.
+      - name: Smoke test (container must become healthy)
+        run: |
+          docker run -d --name bmb-smoke books-metadata-baker:ci-validate
+          for i in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' bmb-smoke 2>/dev/null || echo missing)
+            running=$(docker inspect -f '{{.State.Running}}' bmb-smoke)
+            echo "attempt $i: running=$running health=$status"
+            [ "$status" = "healthy" ] && exit 0
+            [ "$running" = "false" ] && break
+            sleep 5
+          done
+          docker logs bmb-smoke
+          exit 1
 
   # Publishes only after Build & Test passed for the same commit, so a failing
   # commit never becomes :latest. Pull requests never publish.

@@ -85,7 +85,7 @@ docker build --build-arg APP_UID=$(id -u) --build-arg APP_GID=$(id -g) -t books-
 
 ## Running without Docker
 
-You need the .NET 10 SDK. Calibre (`ebook-meta`), Ghostscript and 7-Zip are optional; without them the app still saves and organises files, logs a warning at startup, and skips the steps that need them.
+You need the .NET 11 SDK. Calibre (`ebook-meta`), Ghostscript and 7-Zip are optional; without them the app still saves and organises files, logs a warning at startup, and skips the steps that need them.
 
 ```bash
 git clone https://github.com/zlx64/BooksMetadataBaker.git
