@@ -7,7 +7,7 @@
 # Build success == all tests passed:
 #   docker build -f Dockerfile.test .
 # ---------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ghostscript calibre 7zip \

@@ -56,7 +56,7 @@ USER ${APP_UID}:${APP_GID}
 # Build stage: runs on the builder's own platform (no emulation) and
 # cross-publishes framework-dependent output for the target architecture.
 # ---------------------------------------------------------
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG BUILD_CONFIGURATION=Release
 # Set by BuildKit for each --platform target: amd64 or arm64 (the SDK maps amd64 to x64).
 ARG TARGETARCH
