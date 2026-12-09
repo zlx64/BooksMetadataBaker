@@ -192,3 +192,5 @@ pdf_gs_cond*/
 # Graphify                 #
 ############################
 graphify-out/
+# Local config folder (settings.db, logs) — CONFIG_DIR default when not in Docker
+/config/

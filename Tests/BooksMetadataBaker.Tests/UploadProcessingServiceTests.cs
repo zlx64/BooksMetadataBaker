@@ -80,7 +80,7 @@ public class UploadProcessingServiceTests
             IReadOnlyList<EBookMetadataAttemptResult> none = Array.Empty<EBookMetadataAttemptResult>();
             return Task.FromResult(none);
         }
-        public void WriteSidecarSummary(string filePath, IDictionary<string, string> metadata, string fallbackTitle, bool success, string? errors, bool metadataApplied, bool ghostscriptRan)
+        public void WriteSidecarSummary(string filePath, IDictionary<string, string> metadata, string fallbackTitle, bool success, string? errors, bool metadataApplied, bool ghostscriptRan, string? sourceFileName = null)
             => SidecarPaths.Add(filePath);
     }
 

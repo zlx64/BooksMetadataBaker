@@ -91,28 +91,22 @@ public static class MiddlewareConfiguration
             });
         });
 
-        // Optional API key protection for /api endpoints (active only when Auth:ApiKey is set)
-        var apiKey = app.Configuration["Auth:ApiKey"];
-        if (!string.IsNullOrWhiteSpace(apiKey))
+        // Optional API key protection for /api endpoints (active only when
+        // Auth:ApiKey is set). Read per request: the key can be set or changed
+        // on the settings page without a restart.
+        app.Use(async (ctx, next) =>
         {
-            app.Use(async (ctx, next) =>
+            var apiKey = app.Configuration["Auth:ApiKey"];
+            if (!string.IsNullOrWhiteSpace(apiKey)
+                && ctx.Request.Path.StartsWithSegments("/api") && ctx.Request.Path != "/api/config"
+                && !BooksMetadataBaker.Controllers.SettingsAccessAttribute.ApiKeyMatches(apiKey, ctx.Request.Headers["X-Api-Key"].ToString()))
             {
-                if (ctx.Request.Path.StartsWithSegments("/api") && ctx.Request.Path != "/api/config")
-                {
-                    var provided = ctx.Request.Headers["X-Api-Key"].ToString();
-                    var expectedBytes = Encoding.UTF8.GetBytes(apiKey);
-                    var providedBytes = Encoding.UTF8.GetBytes(provided);
-                    if (providedBytes.Length != expectedBytes.Length ||
-                        !CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
-                    {
-                        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        await ctx.Response.WriteAsync("Unauthorized");
-                        return;
-                    }
-                }
-                await next();
-            });
-        }
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await ctx.Response.WriteAsync("Unauthorized");
+                return;
+            }
+            await next();
+        });
 
         app.UseRateLimiter();
 
@@ -120,6 +114,10 @@ public static class MiddlewareConfiguration
         app.UseStaticFiles();
 
         app.MapControllers();
+
+        // Health endpoint for Docker HEALTHCHECK and monitors: outside /api, so
+        // never behind the API key, and excluded from rate limiting.
+        app.MapAppHealthChecks();
 
         // Redirect root to UI page
         app.MapGet("/", () => Results.Redirect("/index.html"));

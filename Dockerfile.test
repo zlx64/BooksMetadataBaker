@@ -1,15 +1,21 @@
 # ---------------------------------------------------------
-# Linux test runner — mirrors the production image's tooling
-# (7-Zip, so the CB7/CBR archive tests actually run instead
-# of skipping). Build success == all tests passed:
+# Linux test runner with the production image's tools
+# (Calibre, Ghostscript, 7-Zip), so the tool-backed tests
+# (CB7/CBR, Calibre/Ghostscript integration) and the symlink
+# tests really run. BMB_REQUIRE_TOOLS=1 makes a missing tool
+# fail those tests instead of letting them no-op.
+# Build success == all tests passed:
 #   docker build -f Dockerfile.test .
 # ---------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends 7zip \
+    && apt-get install -y --no-install-recommends ghostscript calibre 7zip \
     && rm -rf /var/lib/apt/lists/*
 
+ENV BMB_REQUIRE_TOOLS=1
 WORKDIR /src
 COPY . .
-RUN dotnet test --nologo -v minimal
+RUN dotnet test --nologo -v minimal \
+    --logger "trx;LogFileName=results.trx" --logger "console;verbosity=normal" \
+    --results-directory /src/TestResults

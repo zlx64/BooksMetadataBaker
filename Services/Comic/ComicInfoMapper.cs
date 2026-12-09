@@ -82,7 +82,10 @@ public static class ComicInfoMapper
         }
         else
         {
-            m.Writer = Choose(m.Writer, Get(meta, "StaffWriter"), Get(meta, "Authors"));
+            // Kavita splits Writer on commas: normalize "Last, Initials" names
+            // ("Tolkien, J. R. R." -> "J. R. R. Tolkien") so one author stays one.
+            var authors = MetadataHelpers.SplitAuthorNames(Get(meta, "Authors"));
+            m.Writer = Choose(m.Writer, Get(meta, "StaffWriter"), authors.Count > 0 ? string.Join(", ", authors) : null);
         }
 
         var genres = MetadataHelpers.GetGenres(meta);

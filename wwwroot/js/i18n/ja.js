@@ -82,6 +82,61 @@
         sourceTabServer: 'サーバー上のフォルダー',
         serverTag: 'サーバー'
       },
+      settings: {
+        open: "設定",
+        title: "設定",
+        close: "閉じる",
+        loading: "設定を読み込み中…",
+        loadFailed: "設定を読み込めませんでした。",
+        needKey: "先にフォームに API キーを入力してください。設定は API キーで保護されています。",
+        forbidden: "API キーが設定されるまで、設定はローカルネットワークからのみ開けます。",
+        intro: "保存した値は環境変数や appsettings.json より優先され、再起動なしですぐに反映されます。",
+        groups: {
+          security: "セキュリティ",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "メタデータ検索"
+        },
+        labels: {
+          apiKey: "API キー（アプリを保護）",
+          anilistBaseUrl: "API URL",
+          googleKey: "API キー",
+          googleBaseUrl: "API URL",
+          googleLang: "言語の制限（例: ja）",
+          comicVineKey: "API キー",
+          comicVineBaseUrl: "API URL",
+          sourceOrder: "ソースの順序（AniList, GoogleBooks, ComicVine）",
+          cacheSeconds: "メタデータのキャッシュ（秒、0 = 無効）"
+        },
+        source: {
+          file: "appsettings.json の値（既定）。",
+          saved: "このページで保存済み。",
+          env: "環境変数（{env}）または appsettings.json の値。",
+          unset: "未設定。"
+        },
+        replace: "保存済み: {masked} — 入力すると置き換えます",
+        notSet: "未設定",
+        clear: "消去",
+        useDefault: "既定値に戻す",
+        undo: "元に戻す",
+        willClear: "保存時に削除され、環境変数または既定値が再び使われます。",
+        apiKeyNote: "保存後、このブラウザは新しいキーを自動的に使用します。",
+        test: "テスト",
+        testing: "テスト中…",
+        testOk: "接続できました",
+        testFail: "結果がありません — キーまたは URL を確認してください",
+        dbPath: "保存場所: {path}",
+        save: "設定を保存",
+        saving: "保存中…",
+        saved: "設定を保存しました",
+        nothing: "保存する変更はありません",
+        invalid: "無効な値があります",
+        access: {
+          apiKey: "API キーで保護されています。",
+          localNetwork: "API キーが未設定のため、設定はローカルネットワークからのみ利用できます。アプリ全体を保護するには下で API キーを設定してください。"
+        }
+      },
       server: {
         up: '上一階層へ',
         root: 'ルート',

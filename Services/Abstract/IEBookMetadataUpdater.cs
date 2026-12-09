@@ -17,5 +17,6 @@ public interface IEBookMetadataUpdater
         bool success,
         string? errors,
         bool metadataApplied,
-        bool ghostscriptRan);
+        bool ghostscriptRan,
+        string? sourceFileName = null);
 }

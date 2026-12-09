@@ -37,7 +37,85 @@ public static class MetadataHelpers
     public static List<string> SplitAuthors(IDictionary<string, string> meta, string key)
     {
         if (!meta.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw)) return [];
-        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        return SplitAuthorNames(raw);
+    }
+
+    private static readonly HashSet<string> NameSuffixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Jr", "Jr.", "Sr", "Sr.", "II", "III", "IV", "PhD", "Ph.D."
+    };
+
+    // Given names written as initials: "J. R. R.", "J.K.", "J.-P."
+    private static readonly Regex InitialsPattern = new(@"^(?:\p{Lu}\.[\s-]*)+$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Splits an author list into names. ';', '|' and '&amp;' always separate
+    /// authors; ',' does too, except where it is part of one name: a
+    /// "Last, Initials" pair ("Tolkien, J. R. R.") is kept together and turned
+    /// into "J. R. R. Tolkien", and a suffix ("King, Jr.") stays with the name
+    /// before it. A plain "A, B" pair of full names is still two authors.
+    /// </summary>
+    public static List<string> SplitAuthorNames(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return [];
+        var result = new List<string>();
+        foreach (var group in raw.Split([';', '|', '&'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var pieces = group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var i = 0; i < pieces.Length; i++)
+            {
+                var piece = pieces[i];
+                if (result.Count > 0 && i > 0 && NameSuffixes.Contains(piece))
+                {
+                    result[^1] = result[^1] + " " + piece;
+                    continue;
+                }
+                if (i + 1 < pieces.Length && !piece.Contains(' ') && InitialsPattern.IsMatch(pieces[i + 1]))
+                {
+                    result.Add(pieces[i + 1] + " " + piece);
+                    i++;
+                    continue;
+                }
+                result.Add(piece);
+            }
+        }
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Star rating (0–5, half-star steps, invariant culture) for ebook
+    /// metadata, or "" when unknown. AniList's AverageScore is 0–100; a numeric
+    /// UserRating is taken as stars. ComicVine's "Rating" is an age rating
+    /// ("Teen", "Mature"), not a score, so it is never used here.
+    /// </summary>
+    public static string GetStarRating(IDictionary<string, string> meta)
+    {
+        double stars;
+        if (meta.TryGetValue("AverageScore", out var score)
+            && double.TryParse(score, NumberStyles.Float, CultureInfo.InvariantCulture, out var s100)
+            && s100 > 0)
+            stars = s100 / 20.0;
+        else if (meta.TryGetValue("UserRating", out var user)
+                 && double.TryParse(user, NumberStyles.Float, CultureInfo.InvariantCulture, out var s5)
+                 && s5 > 0)
+            stars = s5;
+        else
+            return string.Empty;
+
+        stars = Math.Round(Math.Clamp(stars, 0, 5) * 2, MidpointRounding.AwayFromZero) / 2;
+        return stars.ToString("0.#", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Rating for Calibre's <c>ebook-meta --rating</c>, which counts half
+    /// stars (0–10: 9 is shown as 4.5 stars), or "" when unknown.
+    /// </summary>
+    public static string GetCalibreRating(IDictionary<string, string> meta)
+    {
+        var stars = GetStarRating(meta);
+        return stars.Length == 0
+            ? string.Empty
+            : (double.Parse(stars, CultureInfo.InvariantCulture) * 2).ToString("0", CultureInfo.InvariantCulture);
     }
 
     public static List<string> GetGenres(IDictionary<string, string> meta)

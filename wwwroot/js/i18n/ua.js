@@ -87,6 +87,61 @@
         sourceTabServer: 'Том сервера',
         serverTag: 'сервер'
       },
+      settings: {
+        open: "Налаштування",
+        title: "Налаштування",
+        close: "Закрити",
+        loading: "Завантаження налаштувань…",
+        loadFailed: "Не вдалося завантажити налаштування.",
+        needKey: "Спочатку введіть API-ключ у формі — налаштування захищені ним.",
+        forbidden: "Поки API-ключ не задано, налаштування доступні лише з локальної мережі.",
+        intro: "Збережені значення мають пріоритет над змінними середовища та appsettings.json і діють одразу — без перезапуску.",
+        groups: {
+          security: "Безпека",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "Пошук метаданих"
+        },
+        labels: {
+          apiKey: "API-ключ (захищає застосунок)",
+          anilistBaseUrl: "URL API",
+          googleKey: "API-ключ",
+          googleBaseUrl: "URL API",
+          googleLang: "Обмеження мови (напр. en)",
+          comicVineKey: "API-ключ",
+          comicVineBaseUrl: "URL API",
+          sourceOrder: "Порядок джерел (AniList, GoogleBooks, ComicVine)",
+          cacheSeconds: "Кеш метаданих (секунди, 0 = вимк.)"
+        },
+        source: {
+          file: "З appsettings.json (за замовчуванням).",
+          saved: "Збережено на цій сторінці.",
+          env: "Зі змінної середовища ({env}) або appsettings.json.",
+          unset: "Не задано."
+        },
+        replace: "Збережено: {masked} — введіть, щоб замінити",
+        notSet: "Не задано",
+        clear: "Очистити",
+        useDefault: "За замовчуванням",
+        undo: "Скасувати",
+        willClear: "Буде видалено під час збереження; знову діятиме значення середовища/за замовчуванням.",
+        apiKeyNote: "Після збереження цей браузер автоматично використовуватиме новий ключ.",
+        test: "Перевірити",
+        testing: "Перевірка…",
+        testOk: "Зʼєднання працює",
+        testFail: "Немає результатів — перевірте ключ або URL",
+        dbPath: "Зберігається в {path}",
+        save: "Зберегти налаштування",
+        saving: "Збереження…",
+        saved: "Налаштування збережено",
+        nothing: "Нічого зберігати",
+        invalid: "Деякі значення некоректні",
+        access: {
+          apiKey: "Захищено API-ключем.",
+          localNetwork: "API-ключ не задано: налаштування доступні лише з локальної мережі. Задайте API-ключ нижче, щоб захистити весь застосунок."
+        }
+      },
       server: {
         up: 'На рівень вище',
         root: 'корінь',

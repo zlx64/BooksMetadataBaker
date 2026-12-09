@@ -84,27 +84,49 @@ public class EBookMetadataUpdater : IEBookMetadataUpdater
         return attempts;
     }
 
+    // Both attempts work on a temp copy and only replace the library file
+    // once the metadata write succeeded: ebook-meta's cleanup pass wipes the
+    // existing fields, so running it in place would leave the file stripped
+    // of its metadata whenever the following write failed.
     public async Task<DirectAttemptResult> DirectAttemptAsync(MetadataRequest request, CancellationToken ct)
     {
         if (ct.IsCancellationRequested)
             return new DirectAttemptResult(false, "Cancelled");
 
-        var (cleaned, cleanErr) = await CalibreMetadataUpdater.TryCleanEBookMetadataAsync(request.FilePath, ebookMetaPathCfg, logger, ct);
-        if (!cleaned)
+        var (workDir, workPath) = MetadataTemp.Prepare("direct", Path.GetExtension(request.FilePath));
+        try
         {
-            logger.LogWarning("Initial metadata cleanup failed for {File}: {Error}", request.FilePath, cleanErr);
-            return new DirectAttemptResult(false, cleanErr ?? "Cleanup failed");
+            File.Copy(request.FilePath, workPath, overwrite: true);
+
+            var (cleaned, cleanErr) = await CalibreMetadataUpdater.TryCleanEBookMetadataAsync(workPath, ebookMetaPathCfg, logger, ct);
+            if (!cleaned)
+            {
+                logger.LogWarning("Initial metadata cleanup failed for {File}: {Error}", request.FilePath, cleanErr);
+                return new DirectAttemptResult(false, cleanErr ?? "Cleanup failed");
+            }
+
+            var (ok, err) = await CalibreMetadataUpdater.TryWriteMetadataWithCalibreAsync(
+                workPath,
+                ebookMetaPathCfg,
+                request.Metadata,
+                request.FallbackTitle,
+                logger,
+                ct,
+                bookTitle: Path.GetFileNameWithoutExtension(request.FilePath));
+
+            if (ok)
+                AtomicFile.ReplaceWithCopy(workPath, request.FilePath);
+            return new DirectAttemptResult(ok, ok ? string.Empty : err ?? string.Empty);
         }
-
-        var (ok, err) = await CalibreMetadataUpdater.TryWriteMetadataWithCalibreAsync(
-            request.FilePath,
-            ebookMetaPathCfg,
-            request.Metadata,
-            request.FallbackTitle,
-            logger,
-            ct);
-
-        return new DirectAttemptResult(ok, ok ? string.Empty : err ?? string.Empty);
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Direct metadata attempt failed for {File}", request.FilePath);
+            return new DirectAttemptResult(false, ex.Message);
+        }
+        finally
+        {
+            MetadataTemp.Cleanup(workDir);
+        }
     }
 
     public async Task<RepairAttemptResult> RepairAttemptAsync(MetadataRequest request, CancellationToken ct)
@@ -127,7 +149,8 @@ public class EBookMetadataUpdater : IEBookMetadataUpdater
             else
             {
                 errors = Combine(errors, gsErr);
-                outputPath = request.FilePath;
+                // Retry the metadata write on an untouched copy of the original.
+                File.Copy(request.FilePath, outputPath, overwrite: true);
             }
 
             if (ct.IsCancellationRequested)
@@ -140,11 +163,14 @@ public class EBookMetadataUpdater : IEBookMetadataUpdater
                 logger.LogWarning("Repair path cleanup failed for {File}: {Error}", request.FilePath, cleanErr);
             }
 
-            var (written, metaErr) = await CalibreMetadataUpdater.TryWriteMetadataWithCalibreAsync(outputPath, ebookMetaPathCfg, request.Metadata, request.FallbackTitle, logger, ct);
+            // The temp file has a random name: pass the library file's name as
+            // the title (it used to end up as the GUID temp name).
+            var (written, metaErr) = await CalibreMetadataUpdater.TryWriteMetadataWithCalibreAsync(
+                outputPath, ebookMetaPathCfg, request.Metadata, request.FallbackTitle, logger, ct,
+                bookTitle: Path.GetFileNameWithoutExtension(request.FilePath));
             if (written)
             {
-                if (outputPath != request.FilePath && File.Exists(outputPath))
-                    File.Copy(outputPath, request.FilePath, overwrite: true);
+                AtomicFile.ReplaceWithCopy(outputPath, request.FilePath);
                 return new RepairAttemptResult(true, errors, gsRan);
             }
 
@@ -170,7 +196,8 @@ public class EBookMetadataUpdater : IEBookMetadataUpdater
         bool success,
         string? errors,
         bool metadataApplied,
-        bool ghostscriptRan)
+        bool ghostscriptRan,
+        string? sourceFileName = null)
     {
         if (!sidecarEnabled) return;
         Write(new SidecarSummary(
@@ -180,7 +207,8 @@ public class EBookMetadataUpdater : IEBookMetadataUpdater
             success,
             errors,
             metadataApplied,
-            ghostscriptRan), logger);
+            ghostscriptRan,
+            sourceFileName), logger);
     }
 
     private static EBookFormat DetectFormat(string filePath)

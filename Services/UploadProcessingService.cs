@@ -18,11 +18,26 @@ public class UploadProcessingService(
 {
     public Task<(EBookUploadProcessResult Result, IDictionary<string,string> Metadata, bool Cancelled, string? Error)> ProcessSingleAsync(UploadRequest info, IFormFile file, CancellationToken ct)
     {
-        return ProcessCoreAsync(info, file.FileName, async (savePath, token) =>
+        return ProcessCoreAsync(info, file.FileName, null, async (_, tmpPath, token) =>
         {
-            await using var fs = File.Create(savePath);
+            await using var fs = File.Create(tmpPath);
             await file.CopyToAsync(fs, token);
+            return SourceWrite.Written;
         }, ct);
+    }
+
+    /// <summary>
+    /// Outcome of writing the source into the library. <see cref="InPlace"/>:
+    /// the source already is the save path (nothing written). Otherwise the
+    /// content was written to the temp path and is committed by a rename;
+    /// <see cref="AfterCommit"/> runs once the rename succeeded (e.g. deleting
+    /// moved originals) and <see cref="Rollback"/> restores the source when the
+    /// commit fails after the source itself was moved into the temp path.
+    /// </summary>
+    private sealed record SourceWrite(bool InPlace, Action? AfterCommit = null, Action? Rollback = null)
+    {
+        public static readonly SourceWrite Written = new(false);
+        public static readonly SourceWrite Unchanged = new(true);
     }
 
     /// <summary>
@@ -43,27 +58,31 @@ public class UploadProcessingService(
             return Task.FromResult(result);
         }
 
-        return ProcessCoreAsync(info, Path.GetFileName(sourceFull), async (savePath, token) =>
+        return ProcessCoreAsync(info, Path.GetFileName(sourceFull), sourceFull, async (savePath, tmpPath, token) =>
         {
             if (IsSameFile(sourceFull, savePath))
-                return;
+                return SourceWrite.Unchanged;
             if (moveOriginals)
             {
                 try
                 {
-                    File.Move(sourceFull, savePath, overwrite: true);
-                    return;
+                    // Rename into the hidden temp path; the commit renames it onto
+                    // the save path. If the commit fails it is moved back.
+                    File.Move(sourceFull, tmpPath);
+                    return new SourceWrite(false, Rollback: () => File.Move(tmpPath, sourceFull));
                 }
                 catch (IOException)
                 {
                     // Cross-device move or locked file — fall back to copy + delete.
                 }
             }
-            await using var src = File.OpenRead(sourceFull);
-            await using var dst = File.Create(savePath);
-            await src.CopyToAsync(dst, token);
-            if (moveOriginals)
-                File.Delete(sourceFull);
+            await using (var src = File.OpenRead(sourceFull))
+            await using (var dst = File.Create(tmpPath))
+            {
+                await src.CopyToAsync(dst, token);
+            }
+            // The original is only deleted once the copy is safely in place.
+            return new SourceWrite(false, AfterCommit: moveOriginals ? () => File.Delete(sourceFull) : null);
         }, ct);
 
         static bool IsSameFile(string a, string b) =>
@@ -133,13 +152,14 @@ public class UploadProcessingService(
 
         var displayName = GetFolderDisplayName(folderDisplayName, info.Title);
         var fileName = Sanitize(displayName) + ".cbz";
-        return await ProcessCoreAsync(info, fileName, async (savePath, token) =>
+        return await ProcessCoreAsync(info, fileName, null, async (savePath, tmpPath, token) =>
         {
-            var written = await ImageFolderArchiver.CreateCbzFromDirectoryAsync(sourceFolder, savePath, images, token);
+            var written = await ImageFolderArchiver.CreateCbzFromDirectoryAsync(sourceFolder, tmpPath, images, token);
             if (written == 0)
                 throw new InvalidOperationException("No image files found in folder");
-            if (moveOriginals)
-                ImageFolderArchiver.DeleteSourceFiles(sourceFolder, images, savePath);
+            return new SourceWrite(false, AfterCommit: moveOriginals
+                ? () => ImageFolderArchiver.DeleteSourceFiles(sourceFolder, images, savePath)
+                : null);
         }, ct);
     }
 
@@ -216,7 +236,8 @@ public class UploadProcessingService(
     private async Task<(EBookUploadProcessResult Result, IDictionary<string,string> Metadata, bool Cancelled, string? Error)> ProcessCoreAsync(
         UploadRequest info,
         string fileName,
-        Func<string, CancellationToken, Task> writeSource,
+        string? sourceFullPath,
+        Func<string, string, CancellationToken, Task<SourceWrite>> writeSource,
         CancellationToken ct)
     {
         var root = config["PdfLibrary:RootFolder"];
@@ -244,6 +265,7 @@ public class UploadProcessingService(
         var isArchive = format.IsArchive();
         var specialsSubfolder = !bool.TryParse(config["MangaComics:SpecialsSubfolder"], out var ss) || ss;
         var useCurlyBraceYear = bool.TryParse(config["MangaComics:UseCurlyBraceYear"], out var cby) && cby;
+        var sidecarEnabled = !bool.TryParse(config["Tools:SidecarMetadataEnabled"], out var sce) || sce;
 
         // Opt-in conversion of a trailing "(YYYY)" in the folder name to
         // "{YYYY}" (parentheses are stripped by Kavita's filename parser,
@@ -260,19 +282,82 @@ public class UploadProcessingService(
             return (CreateErrorResult("", pathError ?? "Invalid title", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, pathError ?? "Invalid title");
         }
 
-        ParsedComicFilename? parsed = null;
-        string savePath;
+        var parsed = ComicFilenameParser.Parse(fileName);
+
+        // Save paths that depend on what is already in the folder (the next
+        // free SP## for an unnumbered special, a free "<Title> (n)" name for a
+        // numberless ebook) are chosen and committed under a per-title-folder
+        // lock, so concurrent uploads cannot both pick the same name and
+        // overwrite each other. Deterministic paths only need the per-file lock.
+        var numberlessEbook = !isArchive && (parsed.Volume ?? parsed.Chapter) is null;
+        var needsFolderLock = isArchive ? IsAutoNumberedSpecial(parsed) : numberlessEbook;
+        var folderLock = needsFolderLock ? FolderLocks.For(Path.GetFullPath(titleFolder)) : null;
+        var folderLockHeld = false;
+        if (folderLock is not null)
+        {
+            try
+            {
+                await folderLock.WaitAsync(ct);
+                folderLockHeld = true;
+            }
+            catch (OperationCanceledException)
+            {
+                return (CreateCancelledResult(fileName, format, new Dictionary<string,string>()), new Dictionary<string,string>(), true, null);
+            }
+        }
+
+        void ReleaseFolderLock()
+        {
+            if (!folderLockHeld) return;
+            folderLockHeld = false;
+            folderLock!.Release();
+        }
+
         try
         {
-            savePath = isArchive
-                ? GetArchiveSavePath(titleFolder, folderTitle, format.ToExtension(), parsed = ComicFilenameParser.Parse(fileName), specialsSubfolder)
-                : GetUniqueEBookPath(titleFolder, info.Title, fileName);
+            string savePath;
+            try
+            {
+                savePath = isArchive
+                    ? GetArchiveSavePath(titleFolder, folderTitle, format.ToExtension(), parsed, specialsSubfolder)
+                    : GetUniqueEBookPath(titleFolder, info.Title, fileName, sourceFullPath);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to compute save path for {Name} (title={Title}, type={Type})", fileName, info.Title, info.Type);
+                return (CreateErrorResult("", $"Save path resolution failed: {ex.GetType().Name}: {ex.Message}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, ex.Message);
+            }
+
+            return await ProcessAtSavePathAsync(info, fileName, savePath, format, isArchive, parsed, folderTitle,
+                specialsSubfolder, sidecarEnabled && numberlessEbook, writeSource, ReleaseFolderLock, ct);
         }
-        catch (Exception ex)
+        finally
         {
-            logger.LogError(ex, "Failed to compute save path for {Name} (title={Title}, type={Type})", fileName, info.Title, info.Type);
-            return (CreateErrorResult("", $"Save path resolution failed: {ex.GetType().Name}: {ex.Message}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, ex.Message);
+            ReleaseFolderLock();
         }
+    }
+
+    private static bool IsAutoNumberedSpecial(ParsedComicFilename parsed) =>
+        parsed.Volume is null
+        && parsed.Chapter is null
+        && !(parsed.SpNumber is not null
+             && int.TryParse(parsed.SpNumber, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sp)
+             && sp > 0);
+
+    private async Task<(EBookUploadProcessResult Result, IDictionary<string,string> Metadata, bool Cancelled, string? Error)> ProcessAtSavePathAsync(
+        UploadRequest info,
+        string fileName,
+        string savePath,
+        EBookFormat format,
+        bool isArchive,
+        ParsedComicFilename parsed,
+        string folderTitle,
+        bool specialsSubfolder,
+        bool writeSourceMarker,
+        Func<string, string, CancellationToken, Task<SourceWrite>> writeSource,
+        Action onCommitted,
+        CancellationToken ct)
+    {
         var saveDir = Path.GetDirectoryName(savePath)!;
         var fileLock = FileLocks.For(Path.GetFullPath(savePath));
         try
@@ -301,19 +386,47 @@ public class UploadProcessingService(
                 return (CreateErrorResult("", $"Directory not writable: {saveDir}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, $"Directory not writable: {saveDir}");
             }
 
+            // Write to a hidden sibling temp file and rename it over the save
+            // path only once complete: a failed or cancelled write leaves the
+            // library (and any existing file at the save path) untouched.
+            var tmpPath = AtomicFile.TempPathFor(savePath);
+            SourceWrite? write = null;
             try
             {
-                if (File.Exists(savePath))
+                write = await writeSource(savePath, tmpPath, ct);
+                if (!write.InPlace)
                 {
-                    logger.LogInformation("Overwriting existing file {Path}", savePath);
+                    if (File.Exists(savePath))
+                        logger.LogInformation("Overwriting existing file {Path}", savePath);
+                    File.Move(tmpPath, savePath, overwrite: true);
                 }
-                await writeSource(savePath, ct);
             }
             catch (Exception ex)
             {
+                RollBackSourceWrite(write, tmpPath);
+                if (ex is OperationCanceledException)
+                    return (CreateCancelledResult(Path.GetFileName(savePath), format, new Dictionary<string,string>()), new Dictionary<string,string>(), true, null);
                 logger.LogError(ex, "Failed writing source file to {Path}", savePath);
                 return (CreateErrorResult(Path.GetFileName(savePath), $"Save file failed: {ex.GetType().Name}: {ex.Message}", format, new Dictionary<string,string>()), new Dictionary<string,string>(), false, ex.Message);
             }
+
+            if (write.AfterCommit is not null)
+            {
+                try
+                {
+                    write.AfterCommit();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Saved {Path}, but cleaning up the original failed", savePath);
+                }
+            }
+
+            // Claim the name for this source before other uploads may pick a
+            // path in the same folder (the full sidecar is written later).
+            if (writeSourceMarker)
+                EBookSidecarWriter.WriteSourceMarker(savePath, fileName, logger);
+            onCommitted();
 
             var meta = await metadataService.FetchMetadataAsync(info.Title, info.Type, ct);
             if (ct.IsCancellationRequested)
@@ -357,7 +470,7 @@ public class UploadProcessingService(
                     var errorMessage = CombineErrors(attempts);
                     // Every output file gets its own sidecar (a split produces several).
                     foreach (var outputPath in outputPaths)
-                        metadataUpdater.WriteSidecarSummary(outputPath, meta, info.Title, success, errorMessage, comicOk, false);
+                        metadataUpdater.WriteSidecarSummary(outputPath, meta, info.Title, success, errorMessage, comicOk, false, fileName);
                     if (success) await kavitaWriter.WriteAsync(finalPath, meta, info.Title);
                     var splitFileNames = outputPaths.Count > 1
                         ? outputPaths.Select(p => Path.GetFileName(p)!).ToList()
@@ -388,7 +501,7 @@ public class UploadProcessingService(
                     var repairOk = attempts.Any(a => a is { Stage: EBookMetadataAttemptStage.Repair, Success: true });
                     var ghostscriptRan = attempts.Any(a => a.GhostscriptRan);
                     var errorMessage = CombineErrors(attempts);
-                    metadataUpdater.WriteSidecarSummary(savePath, meta, info.Title, success, errorMessage, success, ghostscriptRan);
+                    metadataUpdater.WriteSidecarSummary(savePath, meta, info.Title, success, errorMessage, success, ghostscriptRan, fileName);
                     if (success) await kavitaWriter.WriteAsync(savePath, meta, info.Title);
                     result = new(
                         File: Path.GetFileName(savePath),
@@ -488,13 +601,35 @@ public class UploadProcessingService(
     // model), and 4-digit years (1900-2099) are not numbers — "1984.pdf" stays
     // "<Title>.pdf" instead of becoming "Volume 1984". A number that is not a
     // trailing/marker number ("Dune 2 Part One.pdf") is ignored too.
-    private static string GetUniqueEBookPath(string folder, string title, string originalFileName)
+    //
+    // A numbered ebook always maps to "<Title> - Volume N" (re-uploading a
+    // volume replaces it, like archives). A numberless ebook maps to
+    // "<Title>.ext", but it only replaces an existing file there when that file
+    // came from the same source file name (per its sidecar), was made before
+    // source names were recorded, or is the source itself (re-processing in
+    // place). A different book gets the next free "<Title> (n).ext" instead of
+    // silently overwriting the first one.
+    public static string GetUniqueEBookPath(string folder, string title, string originalFileName, string? sourceFullPath = null)
     {
         var extension = Path.GetExtension(originalFileName);
         var parsed = ComicFilenameParser.Parse(originalFileName);
         var number = parsed.Volume ?? parsed.Chapter;
-        var newBaseName = number is not null ? BuildVolumeName(title, number) : title;
-        return Path.Combine(folder, Sanitize(newBaseName) + extension);
+        if (number is not null)
+            return Path.Combine(folder, Sanitize(BuildVolumeName(title, number)) + extension);
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (var n = 1; n < 1000; n++)
+        {
+            var candidate = Path.Combine(folder, Sanitize(n == 1 ? title : $"{title} ({n})") + extension);
+            if (!File.Exists(candidate))
+                return candidate;
+            if (sourceFullPath is not null && string.Equals(Path.GetFullPath(candidate), sourceFullPath, comparison))
+                return candidate;
+            var owner = EBookSidecarWriter.ReadSourceFileName(candidate);
+            if (owner is null || string.Equals(owner, Path.GetFileName(originalFileName), StringComparison.OrdinalIgnoreCase))
+                return candidate;
+        }
+        throw new IOException($"No free file name for '{title}{extension}'");
     }
 
     /// <summary>
@@ -590,6 +725,29 @@ public class UploadProcessingService(
     // Fixed pool of semaphores: same path -> same lock (write races are still
     // prevented), but the pool never grows with the number of unique paths.
     private static readonly StripedLock FileLocks = new();
+
+    // Separate pool for title folders (taken before a file lock, never after),
+    // guarding save paths chosen from the folder's current contents.
+    private static readonly StripedLock FolderLocks = new();
+
+    private void RollBackSourceWrite(SourceWrite? write, string tmpPath)
+    {
+        if (write?.Rollback is not null && File.Exists(tmpPath))
+        {
+            try
+            {
+                write.Rollback();
+                return;
+            }
+            catch (Exception ex)
+            {
+                // Never delete the only copy of a moved original.
+                logger.LogError(ex, "Failed to restore moved original; it remains at {Path}", tmpPath);
+                return;
+            }
+        }
+        AtomicFile.TryDelete(tmpPath);
+    }
 
     /// <summary>
     /// Resolves a user-supplied title into a folder inside baseFolder, rejecting

@@ -65,3 +65,6 @@ pdf_gs_cond*/
 # Build caches
 **/.dotnet/
 **/.nuget/
+
+# Local config folder (settings.db with saved keys, logs)
+config/

@@ -35,14 +35,19 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         "cover", "!cover", "folder"
     };
 
+    /// <summary>Default cap on an archive's total unpacked size (Tools:MaxUnpackedSizeMb).</summary>
+    public const long DefaultMaxUnpackedSizeMb = 4096;
+
     private readonly string sevenZipPathCfg;
     private readonly string rarPathCfg;
+    private readonly long maxUnpackedBytes;
     private readonly ILogger<ArchiveComicInfoWriter> logger;
 
     public ArchiveComicInfoWriter(IConfiguration config, ILogger<ArchiveComicInfoWriter> logger)
     {
         sevenZipPathCfg = string.IsNullOrWhiteSpace(config["Tools:SevenZipPath"]) ? "7z" : config["Tools:SevenZipPath"]!;
         rarPathCfg = config["Tools:RarPath"] ?? string.Empty;
+        maxUnpackedBytes = ConfigValues.ReadPositiveLong(config, "Tools:MaxUnpackedSizeMb", DefaultMaxUnpackedSizeMb) * 1024 * 1024;
         this.logger = logger;
 
         if (ResolveSevenZip() is null)
@@ -234,6 +239,8 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         var workDir = NewWorkDir("cbtwrite");
         try
         {
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+                return (false, sizeError);
             await TarFile.ExtractToDirectoryAsync(path, workDir, overwriteFiles: true, ct);
 
             // Remove any existing root-level ComicInfo.xml (case-insensitive), then write the merged one.
@@ -285,6 +292,11 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         var workDir = NewWorkDir("7zread");
         try
         {
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+            {
+                logger.LogWarning("Not reading ComicInfo.xml from {File}: {Error}", path, sizeError);
+                return null;
+            }
             var (ok, _, _, stderr, runErr) = await ProcessRunner.RunAsync(
                 exe, BuildExtractArgs(path, workDir), logger, SevenZipTimeoutMs, ct);
             if (!ok)
@@ -317,6 +329,11 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         var workDir = NewWorkDir("7zcount");
         try
         {
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+            {
+                logger.LogWarning("Not counting pages in {File}: {Error}", path, sizeError);
+                return 0;
+            }
             var (ok, _, _, stderr, runErr) = await ProcessRunner.RunAsync(
                 exe, BuildExtractArgs(path, workDir), logger, SevenZipTimeoutMs, ct);
             if (!ok)
@@ -362,16 +379,28 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
             Directory.Delete(workDir, recursive: true);
             Directory.CreateDirectory(workDir);
 
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+                return (false, sizeError);
+
             var (xOk, _, xOut, xErr, xRunErr) = await ProcessRunner.RunAsync(
                 exe, BuildExtractArgs(path, workDir), logger, SevenZipTimeoutMs, ct);
             if (!xOk || xRunErr is not null)
                 return (false, $"7-Zip extract failed: {xRunErr ?? (xErr + xOut).Trim()}");
 
+            // Replace any root ComicInfo.xml variant (case-insensitive) with the merged one.
+            foreach (var f in Directory.EnumerateFiles(workDir))
+            {
+                if (IsRootComicInfo(Path.GetFileName(f)))
+                    File.Delete(f);
+            }
             await File.WriteAllTextAsync(xmlPath, xml, ct);
 
+            // Rebuild from inside the work dir so entries stay at the archive
+            // root, with the container type taken from the real archive (the
+            // temp name's ".tmp-<guid>" extension is not a 7-Zip type).
             var tmpPath = NewTempPath(path);
             var (aOk, _, aOut, aErr, aRunErr) = await ProcessRunner.RunAsync(
-                exe, BuildCreateArgs(tmpPath, workDir), logger, SevenZipTimeoutMs, ct);
+                exe, BuildCreateArgs(path, tmpPath), logger, SevenZipTimeoutMs, ct, workingDirectory: workDir);
             if (!aOk || aRunErr is not null)
             {
                 TryDelete(tmpPath);
@@ -440,6 +469,9 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         var workDir = NewWorkDir("tocabz");
         try
         {
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+                return (false, null, sizeError);
+
             // 1. Extract the source archive into a clean work dir.
             switch (ext)
             {
@@ -628,6 +660,9 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
         var ok = false;
         try
         {
+            if (await CheckUnpackedSizeAsync(path, ct) is { } sizeError)
+                return (false, Array.Empty<string>(), sizeError);
+
             // 1. Extract the source once (uniform for all containers).
             switch (ext)
             {
@@ -852,9 +887,107 @@ public class ArchiveComicInfoWriter : IArchiveComicInfoWriter
     private static List<string> BuildAddArgs(string archivePath) =>
         ["a", archivePath, ComicInfoXmlWriter.FileName];
 
-    private static List<string> BuildCreateArgs(string archivePath, string workDir)
+    /// <summary>
+    /// 7-Zip arguments to create <paramref name="outputPath"/> from the
+    /// contents of the working directory (run with workingDirectory set to the
+    /// extracted folder, so entries land at the archive root). The container
+    /// type comes from <paramref name="formatSourcePath"/>, the real archive —
+    /// never from the temp output name.
+    /// </summary>
+    public static List<string> BuildCreateArgs(string formatSourcePath, string outputPath)
     {
-        var type = Path.GetExtension(archivePath).TrimStart('.').ToUpperInvariant();
-        return ["a", $"-t{type}", archivePath, workDir];
+        var type = Path.GetExtension(formatSourcePath).ToLowerInvariant() switch
+        {
+            ".cbz" or ".zip" => "zip",
+            ".cbt" or ".tar" => "tar",
+            _ => "7z"
+        };
+        return ["a", $"-t{type}", outputPath, "*"];
+    }
+
+    // --- Unpacked-size guard -------------------------------------------------
+
+    /// <summary>
+    /// Refuses archives whose entries add up to more than Tools:MaxUnpackedSizeMb
+    /// before anything is extracted, so a small "zip bomb" cannot fill the
+    /// temp disk. Returns an error message, or null when within the limit (or
+    /// when the size cannot be determined; extraction then reports the error).
+    /// </summary>
+    public async Task<string?> CheckUnpackedSizeAsync(string path, CancellationToken ct)
+    {
+        long total;
+        try
+        {
+            total = await GetUnpackedSizeAsync(path, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not determine unpacked size of {File}", path);
+            return null;
+        }
+
+        if (total <= maxUnpackedBytes)
+            return null;
+
+        const long mb = 1024 * 1024;
+        logger.LogWarning("Refusing to extract {File}: unpacks to {Size} MB, limit {Limit} MB", path, total / mb, maxUnpackedBytes / mb);
+        return $"Archive unpacks to {total / mb} MB, over the {maxUnpackedBytes / mb} MB limit (Tools:MaxUnpackedSizeMb)";
+    }
+
+    private async Task<long> GetUnpackedSizeAsync(string path, CancellationToken ct)
+    {
+        switch (Path.GetExtension(path).ToLowerInvariant())
+        {
+            case ".cbz":
+            {
+                using var zip = ZipFile.OpenRead(path);
+                return zip.Entries.Sum(e => e.Length);
+            }
+            case ".cbt":
+            {
+                long total = 0;
+                await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                await using var tar = new TarReader(fs, leaveOpen: true);
+                while (await tar.GetNextEntryAsync(copyData: false, ct) is { } entry)
+                    total += entry.Length;
+                return total;
+            }
+            default:
+            {
+                var exe = ResolveSevenZip();
+                if (exe is null)
+                    return 0;
+                var (ok, _, stdout, _, runErr) = await ProcessRunner.RunAsync(
+                    exe, ["l", "-slt", path], logger, SevenZipTimeoutMs, ct);
+                if (!ok || runErr is not null)
+                    return 0;
+                return SumSevenZipListingSizes(stdout);
+            }
+        }
+    }
+
+    /// <summary>Sums the per-entry "Size = N" lines of a `7z l -slt` listing.</summary>
+    public static long SumSevenZipListingSizes(string listing)
+    {
+        long total = 0;
+        var inEntries = false;
+        foreach (var rawLine in listing.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            if (!inEntries)
+            {
+                inEntries = line == "----------";
+                continue;
+            }
+            if (line.StartsWith("Size = ", StringComparison.Ordinal)
+                && long.TryParse(line["Size = ".Length..], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var size))
+                total += size;
+        }
+        return total;
     }
 }

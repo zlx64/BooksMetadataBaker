@@ -12,10 +12,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 RUN (getent group app >/dev/null || groupadd --gid ${APP_GID} app) \
     && (getent passwd app >/dev/null || useradd --uid ${APP_UID} --gid app --create-home app) \
-    && mkdir -p /data/books \
-    && chown -R ${APP_UID}:${APP_GID} /data
+    && mkdir -p /data/books /config \
+    && chown -R ${APP_UID}:${APP_GID} /data /config
 WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080
+# Settings database (settings.db), optional appsettings.json override and logs
+# live in CONFIG_DIR; mount a volume or host folder there to keep them across updates.
+ENV CONFIG_DIR=/config
 EXPOSE 8080
 # Configuration via environment variables (all optional, defaults in appsettings.json):
 #   ROOT_DIR           - base folder for books (default: /data/books, only needed if type dirs are relative)
@@ -35,9 +38,14 @@ EXPOSE 8080
 #   SEVEN_ZIP_PATH     - 7-Zip executable for CB7/CBR (default: 7z, falls back to 7zz)
 #   RAR_PATH           - optional WinRAR executable for CBR ComicInfo embedding
 #   METADATA_CACHE_SECONDS - per-(title,type) metadata cache TTL in seconds; 0 disables (default: 300)
-#   UPLOAD_RATE_LIMIT            - upload requests allowed per client IP per window (default: 10)
+#   UPLOAD_RATE_LIMIT            - upload requests allowed per client IP per window (default: 50)
 #   UPLOAD_RATE_WINDOW_SECONDS   - rate-limit window length in seconds (default: 60)
 #   TRUST_PROXY_HEADERS - honor X-Forwarded-For/-Proto; enable only behind a reverse proxy (default: false)
+#   MAX_UNPACKED_SIZE_MB - refuse archives that unpack to more than this (default: 4096)
+#   CONFIG_DIR         - settings database, optional appsettings.json override and logs (default: /config)
+#   LOG_DIR            - folder for the rolling log file (default: <CONFIG_DIR>/logs)
+# Integration keys and options can also be set on the settings page (gear icon); saved values
+# override these environment variables and apply without a restart.
 # Directory values can be relative (subfolder of ROOT_DIR) or absolute (e.g. /mnt/comics)
 # If all type dirs are absolute, ROOT_DIR is not needed
 # Build args: APP_UID / APP_GID (default 1000:1000). Match the owner of host bind mounts:
@@ -45,36 +53,29 @@ EXPOSE 8080
 USER ${APP_UID}:${APP_GID}
 
 # ---------------------------------------------------------
-# Build stage
+# Build stage: runs on the builder's own platform (no emulation) and
+# cross-publishes framework-dependent output for the target architecture.
 # ---------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG BUILD_CONFIGURATION=Release
+# Set by BuildKit for each --platform target: amd64 or arm64 (the SDK maps amd64 to x64).
+ARG TARGETARCH
 WORKDIR /src
 
 # Restore as distinct layer to leverage Docker cache
 COPY ["BooksMetadataBaker.csproj", "."]
-RUN dotnet restore "BooksMetadataBaker.csproj"
+RUN dotnet restore "BooksMetadataBaker.csproj" -a $TARGETARCH
 
-# Copy everything and build
+# Copy everything and publish in one step
 COPY . .
-RUN dotnet build "BooksMetadataBaker.csproj" -c $BUILD_CONFIGURATION --no-restore -o /app/build
-
-# ---------------------------------------------------------
-# Publish stage
-# ---------------------------------------------------------
-FROM build AS publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "BooksMetadataBaker.csproj" \
-    -c $BUILD_CONFIGURATION \
-    -o /app/publish \
-    /p:UseAppHost=false
+RUN dotnet publish "BooksMetadataBaker.csproj"     -c $BUILD_CONFIGURATION     -a $TARGETARCH     --self-contained false     --no-restore     -o /app/publish     /p:UseAppHost=false
 
 # ---------------------------------------------------------
 # Final image
 # ---------------------------------------------------------
 FROM base AS final
 WORKDIR /app
-COPY --from=publish /app/publish .
+COPY --from=build /app/publish .
 
 # Declare container path; host binding MUST be provided when running:
 # Single mount (all types under one folder, ROOT_DIR needed for relative type dirs):
@@ -91,6 +92,11 @@ COPY --from=publish /app/publish .
 #     -e COMIC_DIR=/data/comics \
 #     -e GOOGLE_BOOKS_KEY=YOUR_KEY \
 #     -e COMIC_VINE_KEY=YOUR_KEY \
+#     -v /host/path/config:/config \
 #     <image>
-VOLUME ["/data/books"]
+VOLUME ["/data/books", "/config"]
+# GET /health via the app itself (the base image has no curl/wget):
+# healthy when /config and the library are writable and settings.db opens;
+# a missing ebook-meta or 7z only reports "Degraded" and stays healthy.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3     CMD ["dotnet", "BooksMetadataBaker.dll", "--healthcheck"]
 ENTRYPOINT ["dotnet", "BooksMetadataBaker.dll"]

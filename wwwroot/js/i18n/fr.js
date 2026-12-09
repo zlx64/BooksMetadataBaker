@@ -83,6 +83,61 @@
         sourceTabServer: 'Volume du serveur',
         serverTag: 'serveur'
       },
+      settings: {
+        open: "Paramètres",
+        title: "Paramètres",
+        close: "Fermer",
+        loading: "Chargement des paramètres…",
+        loadFailed: "Impossible de charger les paramètres.",
+        needKey: "Saisissez d’abord la clé API dans le formulaire : les paramètres sont protégés par elle.",
+        forbidden: "Tant qu’aucune clé API n’est définie, les paramètres ne sont accessibles que depuis le réseau local.",
+        intro: "Les valeurs enregistrées priment sur les variables d’environnement et appsettings.json et s’appliquent immédiatement, sans redémarrage.",
+        groups: {
+          security: "Sécurité",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "Recherche de métadonnées"
+        },
+        labels: {
+          apiKey: "Clé API (protège l’application)",
+          anilistBaseUrl: "URL de l’API",
+          googleKey: "Clé API",
+          googleBaseUrl: "URL de l’API",
+          googleLang: "Restriction de langue (ex. fr)",
+          comicVineKey: "Clé API",
+          comicVineBaseUrl: "URL de l’API",
+          sourceOrder: "Ordre des sources (AniList, GoogleBooks, ComicVine)",
+          cacheSeconds: "Cache des métadonnées (secondes, 0 = désactivé)"
+        },
+        source: {
+          file: "Depuis appsettings.json (par défaut).",
+          saved: "Enregistré sur cette page.",
+          env: "Depuis l’environnement ({env}) ou appsettings.json.",
+          unset: "Non défini."
+        },
+        replace: "Enregistrée : {masked} — saisissez pour la remplacer",
+        notSet: "Non défini",
+        clear: "Effacer",
+        useDefault: "Valeur par défaut",
+        undo: "Annuler",
+        willClear: "Sera supprimé à l’enregistrement ; la valeur d’environnement ou par défaut s’appliquera de nouveau.",
+        apiKeyNote: "Après l’enregistrement, ce navigateur utilise automatiquement la nouvelle clé.",
+        test: "Tester",
+        testing: "Test…",
+        testOk: "La connexion fonctionne",
+        testFail: "Aucun résultat — vérifiez la clé ou l’URL",
+        dbPath: "Stocké dans {path}",
+        save: "Enregistrer les paramètres",
+        saving: "Enregistrement…",
+        saved: "Paramètres enregistrés",
+        nothing: "Rien à enregistrer",
+        invalid: "Certaines valeurs ne sont pas valides",
+        access: {
+          apiKey: "Protégé par la clé API.",
+          localNetwork: "Aucune clé API : les paramètres ne sont accessibles que depuis le réseau local. Définissez une clé API ci-dessous pour protéger toute l’application."
+        }
+      },
       server: {
         up: 'Remonter d’un dossier',
         root: 'racine',

@@ -1211,3 +1211,44 @@ button.secondary.danger:hover:not(:disabled) { background: var(--danger-soft); b
   }
   html { scroll-behavior: auto; }
 }
+
+/* ---------------------------------------------------------------------
+   Settings page
+   --------------------------------------------------------------------- */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4vh 1rem;
+  overflow-y: auto;
+  background: rgba(20, 12, 10, .45);
+}
+.settings-dialog {
+  width: min(720px, 100%);
+  margin: 0;
+}
+.settings-head { justify-content: space-between; }
+.settings-form { display: flex; flex-direction: column; gap: 1rem; }
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: .85rem;
+  margin: 0;
+  padding: .9rem 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+.settings-group legend {
+  padding: 0 .4rem;
+  font-weight: 600;
+}
+.settings-row { display: flex; gap: .5rem; align-items: stretch; }
+.settings-row input { flex: 1; min-width: 0; }
+/* Test button sits at the right of the source's URL input; result below it. */
+.settings-test { flex: 0 0 auto; }
+.settings-test-status { margin: 0; font-size: .8rem; }
+.settings-ok { font-size: .8rem; color: var(--success, #2f7a43); font-weight: 500; }
+.settings-actions { display: flex; justify-content: flex-end; }

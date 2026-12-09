@@ -65,6 +65,11 @@ public class FilesController(IUploadProcessingService processor, IConfiguration 
             var images = ImageFolderArchiver.GetImageFiles(targetFull);
             if (images.Count == 0)
                 return BadRequest("No image files found in folder");
+            // A symlinked file or subfolder could pull in (or, with move
+            // originals, delete) files outside the server files folder.
+            if (images.Any(image => !IsContained(rootFull,
+                    Path.Combine(targetFull, image.Replace('/', Path.DirectorySeparatorChar)))))
+                return BadRequest("Folder contains links outside the server files folder");
             var totalSize = images.Sum(image =>
             {
                 try
@@ -175,7 +180,59 @@ public class FilesController(IUploadProcessingService processor, IConfiguration 
             error = "Path is outside the server files folder";
             return null;
         }
+        // The lexical check above cannot see symlinks/junctions: a link inside
+        // the folder may point anywhere. Compare the real (link-resolved) paths.
+        if (!IsContained(rootFull, full))
+        {
+            error = "Path is outside the server files folder";
+            return null;
+        }
         return full;
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/>, with every symlink/junction along it
+    /// resolved, lies inside the (also resolved) <paramref name="rootFolder"/>.
+    /// Path components that do not exist yet are compared as written.
+    /// </summary>
+    public static bool IsContained(string rootFolder, string path)
+    {
+        string realRoot, realPath;
+        try
+        {
+            realRoot = GetRealPath(Path.GetFullPath(rootFolder));
+            realPath = GetRealPath(Path.GetFullPath(path));
+        }
+        catch (Exception)
+        {
+            return false; // unresolvable (e.g. link loop): treat as outside
+        }
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var prefix = realRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return string.Equals(realPath.TrimEnd(Path.DirectorySeparatorChar), realRoot.TrimEnd(Path.DirectorySeparatorChar), comparison)
+               || realPath.StartsWith(prefix, comparison);
+    }
+
+    /// <summary>Resolves symlinks/junctions component by component.</summary>
+    public static string GetRealPath(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath) ?? string.Empty;
+        var current = root;
+        var parts = fullPath[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var part in parts)
+        {
+            var next = Path.Combine(current, part);
+            FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+            if (info.LinkTarget is not null)
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target is not null)
+                    next = GetRealPath(Path.GetFullPath(target.FullName));
+            }
+            current = next;
+        }
+        return current;
     }
 
     /// <summary>

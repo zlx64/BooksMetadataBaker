@@ -335,6 +335,133 @@
       }
 
       // -------------------------------------------------------------
+      // Settings page
+      // -------------------------------------------------------------
+      const SETTING_IDS = {
+        'Auth:ApiKey': 'apiKey',
+        'PdfLibrary:AniList:BaseUrl': 'anilistBaseUrl',
+        'PdfLibrary:GoogleBooks:ApiKey': 'googleKey',
+        'PdfLibrary:GoogleBooks:BaseUrl': 'googleBaseUrl',
+        'PdfLibrary:GoogleBooks:Lang': 'googleLang',
+        'PdfLibrary:ComicVine:ApiKey': 'comicVineKey',
+        'PdfLibrary:ComicVine:BaseUrl': 'comicVineBaseUrl',
+        'Tools:SourceOrder': 'sourceOrder',
+        'Tools:MetadataCacheSeconds': 'cacheSeconds'
+      };
+      const SETTING_GROUPS = [
+        { name: 'security' },
+        { name: 'anilist', test: 'AniList' },
+        { name: 'googleBooks', test: 'GoogleBooks' },
+        { name: 'comicVine', test: 'ComicVine' },
+        { name: 'metadata' }
+      ];
+      const settingsOpen = ref(false);
+      const settingsLoading = ref(false);
+      const settingsSaving = ref(false);
+      const settingsError = ref(null);
+      const settingsData = ref(null);
+      const settingsDraft = reactive({});
+      const settingsClear = reactive(new Set());
+      const settingsErrors = reactive({});
+      const settingsTests = reactive({});
+      const settingId = key => SETTING_IDS[key] || key;
+      const settingsGroups = computed(() => {
+        const list = (settingsData.value && settingsData.value.settings) || [];
+        return SETTING_GROUPS
+          .map(g => ({ ...g, items: list.filter(s => s.group === g.name) }))
+          .filter(g => g.items.length);
+      });
+
+      function settingsHeaders(json) {
+        const headers = json ? { 'Content-Type': 'application/json' } : {};
+        if (apiKey.value) headers['X-Api-Key'] = apiKey.value;
+        return headers;
+      }
+
+      function applySettingsView(view) {
+        settingsData.value = view;
+        settingsClear.clear();
+        for (const k of Object.keys(settingsErrors)) delete settingsErrors[k];
+        for (const s of view.settings) settingsDraft[s.key] = s.secret ? '' : (s.value || '');
+      }
+
+      async function settingsFailure(res) {
+        if (res.status === 401) return t('settings.needKey');
+        if (res.status === 403) return t('settings.forbidden');
+        return t('settings.loadFailed');
+      }
+
+      async function loadSettings() {
+        settingsLoading.value = true;
+        settingsError.value = null;
+        try {
+          const res = await fetch('/api/settings', { headers: settingsHeaders(false), cache: 'no-store' });
+          if (!res.ok) { settingsError.value = await settingsFailure(res); return; }
+          applySettingsView(await res.json());
+        } catch {
+          settingsError.value = t('settings.loadFailed');
+        } finally {
+          settingsLoading.value = false;
+        }
+      }
+
+      function openSettings() {
+        settingsOpen.value = true;
+        for (const k of Object.keys(settingsTests)) delete settingsTests[k];
+        loadSettings();
+      }
+      function closeSettings() { settingsOpen.value = false; }
+
+      async function saveSettings() {
+        if (!settingsData.value) return;
+        const values = {};
+        for (const s of settingsData.value.settings) {
+          const draft = (settingsDraft[s.key] || '').trim();
+          if (settingsClear.has(s.key)) values[s.key] = null;
+          else if (s.secret) { if (draft) values[s.key] = draft; }
+          else if (draft !== (s.value || '')) values[s.key] = draft || null;
+        }
+        if (!Object.keys(values).length) { toast(t('settings.nothing'), 'info'); return; }
+
+        settingsSaving.value = true;
+        for (const k of Object.keys(settingsErrors)) delete settingsErrors[k];
+        try {
+          const res = await fetch('/api/settings', {
+            method: 'PUT', headers: settingsHeaders(true), body: JSON.stringify({ values })
+          });
+          if (res.status === 400) {
+            const body = await res.json().catch(() => null);
+            Object.assign(settingsErrors, (body && body.errors) || {});
+            toast(t('settings.invalid'), 'error');
+            return;
+          }
+          if (!res.ok) { toast(await settingsFailure(res), 'error'); return; }
+          // A new API key protects the API from now on: use it in this browser.
+          if (typeof values['Auth:ApiKey'] === 'string') { apiKey.value = values['Auth:ApiKey']; saveApiKey(); }
+          applySettingsView(await res.json());
+          toast(t('settings.saved'), 'success');
+          loadServerConfig();
+        } catch {
+          toast(t('settings.loadFailed'), 'error');
+        } finally {
+          settingsSaving.value = false;
+        }
+      }
+
+      async function testSource(name) {
+        settingsTests[name] = 'running';
+        try {
+          const res = await fetch('/api/settings/test/' + encodeURIComponent(name), {
+            method: 'POST', headers: settingsHeaders(false)
+          });
+          const body = res.ok ? await res.json() : null;
+          settingsTests[name] = body && body.ok ? 'ok' : 'fail';
+        } catch {
+          settingsTests[name] = 'fail';
+        }
+      }
+
+      // -------------------------------------------------------------
       // Server config probe (shows the API key field only when enforced)
       // -------------------------------------------------------------
       async function loadServerConfig() {
@@ -641,7 +768,8 @@
           if (d.pages) facts.push(t('facts.pages', { n: d.pages }));
         } else {
           facts.push(d.direct ? t('facts.directOk') : t('facts.directFail'));
-          if (d.repair !== undefined) facts.push(d.repair ? t('facts.repairOk') : t('facts.repairFail'));
+          // The repair pass only runs when the direct embed failed.
+          if (!d.direct && d.repair !== undefined) facts.push(d.repair ? t('facts.repairOk') : t('facts.repairFail'));
           if (d.gs) facts.push(t('facts.gsRan'));
         }
         return facts;
@@ -1234,7 +1362,10 @@
         formatSize, extOf, statusLabel: s => statusLabel(t, s), phaseText, fileAriaLabel,
         hasDetails, detailsOf, factsOf,
         linkHtml, errorHeadline, errorIsDetailed,
-        saveApiKey, saveType, cycleTheme
+        saveApiKey, saveType, cycleTheme,
+        settingsOpen, settingsLoading, settingsSaving, settingsError, settingsData, settingsDraft,
+        settingsClear, settingsErrors, settingsTests, settingsGroups, settingId,
+        openSettings, closeSettings, saveSettings, testSource
       };
     }
   });

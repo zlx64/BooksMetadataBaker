@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main, master]
+  # Manual run: test, then publish an image for the chosen branch or tag.
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   DOTNET_VERSION: '10.0.x'
@@ -18,7 +23,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -44,7 +49,7 @@ jobs:
         run: dotnet publish BooksMetadataBaker.csproj --configuration ${{ env.CONFIGURATION }} --no-build --output ${{ runner.temp }}/publish /p:UseAppHost=false
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-output
           path: ${{ runner.temp }}/publish/
@@ -57,16 +62,89 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: false
           tags: books-metadata-baker:ci-validate
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Publishes only after Build & Test passed for the same commit, so a failing
+  # commit never becomes :latest. Pull requests never publish.
+  publish:
+    name: Publish container
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+
+    permissions:
+      contents: read
+      packages: write
+      # Signed provenance attestation (actions/attest)
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Registry names must be lowercase; attestations need the name without a tag.
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/booksmetadatabaker" >> "$GITHUB_OUTPUT"
+
+      # Only the runtime stage's apt-get runs emulated for arm64; the .NET
+      # compile runs natively on the runner (see Dockerfile build stage).
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=ref,event=tag
+
+      - name: Build and publish
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # SBOM (SPDX) and full SLSA provenance stored with the image in GHCR
+          sbom: true
+          provenance: mode=max
+
+      # Signed provenance (Sigstore), verifiable with `gh attestation verify`
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # Storage records only exist for organization-owned repositories
+          create-storage-record: false

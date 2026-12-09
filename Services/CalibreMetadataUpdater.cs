@@ -45,14 +45,15 @@ public static class CalibreMetadataUpdater
         IDictionary<string, string> metadata,
         string fallbackTitle,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? bookTitle = null)
     {
         var exe = ResolveEbookMeta(ebookMetaPath);
         if (exe is null)
             return (false, "ebook-meta not found");
 
         var (ok, _, stdout, stderr, runErr) = await ProcessRunner.RunAsync(
-            exe, BuildEbookMetaArgs(path, metadata, fallbackTitle), logger, EbookMetaTimeoutMs, ct);
+            exe, BuildEbookMetaArgs(path, metadata, fallbackTitle, bookTitle), logger, EbookMetaTimeoutMs, ct);
 
         if (runErr != null)
         {
@@ -82,16 +83,15 @@ public static class CalibreMetadataUpdater
         return parts;
     }
 
-    private static List<string> BuildEbookMetaArgs(string filePath, IDictionary<string, string> meta, string fallbackTitle)
+    public static List<string> BuildEbookMetaArgs(string filePath, IDictionary<string, string> meta, string fallbackTitle, string? bookTitle = null)
     {
         var parts = new List<string>();
-        var newTitle = Path.GetFileNameWithoutExtension(filePath);
+        var newTitle = string.IsNullOrWhiteSpace(bookTitle) ? Path.GetFileNameWithoutExtension(filePath) : bookTitle;
         Add("--title", newTitle);
         Add("--series", fallbackTitle);
         var idx = MetadataHelpers.ParseVolumeNumber(newTitle);
         if (idx != null) Add("--index", idx.Value.ToString(CultureInfo.InvariantCulture));
-        var rating = MetadataHelpers.GetFirst(meta, string.Empty, "AverageScore", "Rating", "UserRating");
-        Add("--rating", rating);
+        Add("--rating", MetadataHelpers.GetCalibreRating(meta));
         var desc = MetadataHelpers.GetFirst(meta, string.Empty, "Description", "Snippet");
         Add("--comments", desc);
         var publisher = MetadataHelpers.GetFirst(meta, string.Empty, "Publisher");
@@ -100,11 +100,9 @@ public static class CalibreMetadataUpdater
         var dateIso = MetadataHelpers.NormDate(dateRaw);
         Add("--date", dateIso);
         var authorsRaw = MetadataHelpers.GetFirst(meta, string.Empty, "Authors", "Author", "Writer");
-        if (!string.IsNullOrWhiteSpace(authorsRaw))
-        {
-            var authors = authorsRaw.Split([',', ';', '|', '&'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var authors = MetadataHelpers.SplitAuthorNames(authorsRaw);
+        if (authors.Count > 0)
             Add("--authors", string.Join(" & ", authors));
-        }
         var tagList = MetadataHelpers.GetTags(meta);
         if (tagList.Count > 0) Add("--tags", string.Join(',', tagList));
         var lang = MetadataHelpers.GetFirst(meta, string.Empty, "Language");

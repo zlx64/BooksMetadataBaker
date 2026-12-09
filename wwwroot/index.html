@@ -40,6 +40,10 @@
                             <option v-for="l in locales" :key="l" :value="l">{{ $t('lang.' + l) }}</option>
                         </select>
                     </label>
+                    <button type="button" class="theme-btn" @click="openSettings"
+                            :title="$t('settings.open')" :aria-label="$t('settings.open')">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    </button>
                     <button type="button" class="theme-btn" @click="cycleTheme"
                             :title="$t('theme.title', { theme: $t('theme.' + theme) })"
                             :aria-label="$t('theme.aria', { theme: $t('theme.' + theme) })">
@@ -343,6 +347,7 @@
                         <span class="ab-count">
                             <i18n-t keypath="actionbar.done" tag="span">
                                 <template #done><strong>{{ doneCount }}</strong></template>
+                                <template #total>{{ pendingFiles.length }}</template>
                             </i18n-t>
                         </span>
                         <span class="ab-mini">
@@ -377,6 +382,64 @@
         </div>
 
         <!-- Toasts -->
+        <!-- Settings page (integration keys and options, saved on the server) -->
+        <div class="settings-backdrop" v-if="settingsOpen" @click.self="closeSettings" @keydown.esc="closeSettings">
+            <section class="settings-dialog card" role="dialog" aria-modal="true" aria-labelledby="settings-h">
+                <div class="card-head settings-head">
+                    <h2 id="settings-h">{{ $t('settings.title') }}</h2>
+                    <button type="button" class="secondary" @click="closeSettings">{{ $t('settings.close') }}</button>
+                </div>
+
+                <p v-if="settingsLoading" class="field-hint">{{ $t('settings.loading') }}</p>
+                <p v-else-if="settingsError" class="field-err">{{ settingsError }}</p>
+
+                <form v-else-if="settingsData" class="settings-form" @submit.prevent="saveSettings" novalidate>
+                    <p class="field-hint">{{ $t('settings.intro') }}</p>
+                    <p class="field-hint">{{ $t('settings.access.' + settingsData.access) }}</p>
+
+                    <fieldset v-for="g in settingsGroups" :key="g.name" class="settings-group">
+                        <legend>{{ $t('settings.groups.' + g.name) }}</legend>
+
+                        <div v-for="s in g.items" :key="s.key" class="field">
+                            <label :for="'set-' + s.key">{{ $t('settings.labels.' + settingId(s.key)) }}</label>
+                            <div class="settings-row">
+                                <input :id="'set-' + s.key" :type="s.secret ? 'password' : 'text'" autocomplete="off"
+                                       v-model="settingsDraft[s.key]" :disabled="settingsClear.has(s.key)"
+                                       :class="{invalid: settingsErrors[s.key]}"
+                                       :placeholder="s.secret ? (s.masked ? $t('settings.replace', { masked: s.masked }) : $t('settings.notSet')) : ''" />
+                                <button v-if="s.saved && !settingsClear.has(s.key)" type="button" class="secondary"
+                                        @click="settingsClear.add(s.key)">{{ s.secret ? $t('settings.clear') : $t('settings.useDefault') }}</button>
+                                <button v-if="settingsClear.has(s.key)" type="button" class="secondary"
+                                        @click="settingsClear.delete(s.key)">{{ $t('settings.undo') }}</button>
+                                <button v-if="g.test && s.kind === 'Url'" type="button" class="secondary settings-test"
+                                        :disabled="settingsTests[g.test] === 'running'" @click="testSource(g.test)">
+                                    {{ settingsTests[g.test] === 'running' ? $t('settings.testing') : $t('settings.test') }}
+                                </button>
+                            </div>
+                            <p v-if="g.test && s.kind === 'Url' && (settingsTests[g.test] === 'ok' || settingsTests[g.test] === 'fail')"
+                               class="settings-test-status" aria-live="polite">
+                                <span v-if="settingsTests[g.test] === 'ok'" class="settings-ok">{{ $t('settings.testOk') }}</span>
+                                <span v-else class="field-err">{{ $t('settings.testFail') }}</span>
+                            </p>
+                            <p v-if="settingsErrors[s.key]" class="field-err">{{ settingsErrors[s.key] }}</p>
+                            <p v-else class="field-hint">
+                                {{ settingsClear.has(s.key) ? $t('settings.willClear') : $t('settings.source.' + (s.saved ? 'saved' : (s.isSet ? (s.envVar ? 'env' : 'file') : 'unset')), { env: s.envVar }) }}
+                                <template v-if="s.key === 'Auth:ApiKey'"> {{ $t('settings.apiKeyNote') }}</template>
+                            </p>
+                        </div>
+
+                    </fieldset>
+
+                    <p class="field-hint">{{ $t('settings.dbPath', { path: settingsData.configDatabase }) }}</p>
+                    <div class="settings-actions">
+                        <button type="submit" class="primary" :disabled="settingsSaving">
+                            {{ settingsSaving ? $t('settings.saving') : $t('settings.save') }}
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
         <div class="toasts" aria-live="assertive" aria-atomic="false">
             <transition-group name="toast">
                 <div v-for="t in toasts" :key="t.id" class="toast" :class="'toast-' + t.kind">{{ t.text }}</div>

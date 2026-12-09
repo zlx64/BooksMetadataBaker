@@ -82,6 +82,61 @@
         sourceTabServer: 'Volumen del servidor',
         serverTag: 'servidor'
       },
+      settings: {
+        open: "Ajustes",
+        title: "Ajustes",
+        close: "Cerrar",
+        loading: "Cargando ajustes…",
+        loadFailed: "No se pudieron cargar los ajustes.",
+        needKey: "Introduce primero la clave API en el formulario: los ajustes están protegidos con ella.",
+        forbidden: "Mientras no haya una clave API, los ajustes solo se pueden abrir desde la red local.",
+        intro: "Los valores guardados prevalecen sobre las variables de entorno y appsettings.json y se aplican al instante, sin reiniciar.",
+        groups: {
+          security: "Seguridad",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "Búsqueda de metadatos"
+        },
+        labels: {
+          apiKey: "Clave API (protege la aplicación)",
+          anilistBaseUrl: "URL de la API",
+          googleKey: "Clave API",
+          googleBaseUrl: "URL de la API",
+          googleLang: "Restricción de idioma (p. ej. es)",
+          comicVineKey: "Clave API",
+          comicVineBaseUrl: "URL de la API",
+          sourceOrder: "Orden de fuentes (AniList, GoogleBooks, ComicVine)",
+          cacheSeconds: "Caché de metadatos (segundos, 0 = desactivada)"
+        },
+        source: {
+          file: "De appsettings.json (predeterminado).",
+          saved: "Guardado en esta página.",
+          env: "Del entorno ({env}) o appsettings.json.",
+          unset: "Sin definir."
+        },
+        replace: "Guardada: {masked} — escribe para reemplazarla",
+        notSet: "Sin definir",
+        clear: "Borrar",
+        useDefault: "Usar predeterminado",
+        undo: "Deshacer",
+        willClear: "Se eliminará al guardar; volverá a aplicarse el valor del entorno o el predeterminado.",
+        apiKeyNote: "Tras guardar, este navegador usará la nueva clave automáticamente.",
+        test: "Probar",
+        testing: "Probando…",
+        testOk: "La conexión funciona",
+        testFail: "Sin resultados: revisa la clave o la URL",
+        dbPath: "Guardado en {path}",
+        save: "Guardar ajustes",
+        saving: "Guardando…",
+        saved: "Ajustes guardados",
+        nothing: "No hay nada que guardar",
+        invalid: "Algunos valores no son válidos",
+        access: {
+          apiKey: "Protegido por la clave API.",
+          localNetwork: "No hay clave API: los ajustes solo son accesibles desde la red local. Define una clave API abajo para proteger toda la aplicación."
+        }
+      },
       server: {
         up: 'Subir un nivel',
         root: 'raíz',

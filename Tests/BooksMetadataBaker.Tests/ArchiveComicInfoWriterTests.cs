@@ -460,7 +460,7 @@ public sealed class ArchiveComicInfoWriterTests : IDisposable
     public async Task WriteCb7_7zAvailable_RoundTrip()
     {
         var exe = Find7z();
-        if (exe is null)
+        if (!TestEnv.Found(exe, "7-Zip (7z/7zz on PATH)"))
             return; // 7-Zip not on PATH — no-op (xunit v2 has no runtime skip); runs on Docker/Linux CI
 
         var writer = CreateWriter();
@@ -690,5 +690,129 @@ public sealed class ArchiveComicInfoWriterTests : IDisposable
         Assert.False(ok);
         Assert.Equal("Split plan and XML count mismatch", err);
         Assert.True(File.Exists(src));
+    }
+
+    // --- CB7 rebuild fallback / create args ------------------------------------
+
+    [Theory]
+    [InlineData("/lib/x.cb7", "-t7z")]
+    [InlineData("/lib/x.7z", "-t7z")]
+    [InlineData("/lib/x.cbz", "-tzip")]
+    [InlineData("/lib/x.cbt", "-ttar")]
+    public void BuildCreateArgs_TypeComesFromRealArchive_NotTempName(string source, string expectedType)
+    {
+        var args = ArchiveComicInfoWriter.BuildCreateArgs(source, source + ".tmp-0123456789abcdef");
+
+        Assert.Equal(["a", expectedType, source + ".tmp-0123456789abcdef", "*"], args);
+    }
+
+    private static string? Find7zAnywhere() =>
+        Find7z() ?? (OperatingSystem.IsWindows() && File.Exists(SevenZipProgramFiles) ? SevenZipProgramFiles : null);
+
+    private const string SevenZipProgramFiles = @"C:\Program Files\7-Zip\7z.exe";
+
+    [Fact]
+    public async Task WriteCb7_InPlaceUpdateFails_RebuildKeepsEntriesAtRoot()
+    {
+        var exe = Find7zAnywhere();
+        if (!TestEnv.Found(exe, "7-Zip"))
+            return; // 7-Zip not available — no-op
+
+        // Build a real .cb7 with a page in a subfolder.
+        var src = Path.Combine(_dir, "cb7src");
+        Directory.CreateDirectory(Path.Combine(src, "sub"));
+        await File.WriteAllBytesAsync(Path.Combine(src, "001.png"), DummyImage);
+        await File.WriteAllBytesAsync(Path.Combine(src, "sub", "002.png"), DummyImage);
+        var path = Path.Combine(_dir, "fallback.cb7");
+        var (made, _, _, makeErr, makeRunErr) = await ProcessRunner.RunAsync(
+            exe, ["a", "-t7z", path, "*"], NullLogger<ArchiveComicInfoWriterTests>.Instance, 30_000, default, workingDirectory: src);
+        Assert.True(made && makeRunErr is null, makeRunErr ?? makeErr);
+        Directory.Delete(src, recursive: true);
+
+        // Wrapper around the real 7-Zip that refuses the in-place update
+        // ("a <archive> ComicInfo.xml"), forcing the extract + rebuild fallback.
+        string wrapper;
+        if (OperatingSystem.IsWindows())
+        {
+            wrapper = Path.Combine(_dir, "7z-wrapper.cmd");
+            await File.WriteAllTextAsync(wrapper,
+                "@echo off\r\nif \"%~1\"==\"a\" if \"%~3\"==\"ComicInfo.xml\" exit /b 2\r\n\"" + exe + "\" %*\r\n");
+        }
+        else
+        {
+            wrapper = Path.Combine(_dir, "7z-wrapper.sh");
+            await File.WriteAllTextAsync(wrapper,
+                "#!/bin/sh\nif [ \"$1\" = \"a\" ] && [ \"$3\" = \"ComicInfo.xml\" ]; then exit 2; fi\nexec \"" + exe + "\" \"$@\"\n");
+            File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var writer = CreateWriter(new Dictionary<string, string?> { ["Tools:SevenZipPath"] = wrapper });
+
+        var (ok, err) = await writer.WriteAsync(path, SampleXml, CancellationToken.None);
+        Assert.True(ok, err);
+
+        var (listed, names, listErr) = await writer.ListEntriesAsync(path, CancellationToken.None);
+        Assert.True(listed, listErr);
+        var files = names.Where(n => !n.EndsWith('/')).Select(n => n.Replace('\\', '/')).OrderBy(n => n).ToArray();
+        Assert.Equal(["001.png", "ComicInfo.xml", "sub/002.png"], files);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp-*"));
+        var model = await writer.ReadExistingAsync(path, CancellationToken.None);
+        Assert.Equal("Test Series", model?.Series);
+    }
+
+    // --- Unpacked-size limit ---------------------------------------------------
+
+    [Fact]
+    public void SumSevenZipListingSizes_SumsEntrySizesOnly()
+    {
+        const string listing = "Path = a.cb7\nType = 7z\nPhysical Size = 999\n\n----------\nPath = 001.png\nSize = 100\n\nPath = 002.png\nSize = 250\n";
+
+        Assert.Equal(350, ArchiveComicInfoWriter.SumSevenZipListingSizes(listing));
+    }
+
+    [Fact]
+    public async Task ConvertToCbz_OverUnpackLimit_IsRefusedBeforeExtraction()
+    {
+        var path = Path.Combine(_dir, "big.cbz");
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            // 2 MB of zeros compresses to almost nothing: a tiny "zip bomb".
+            var entry = zip.CreateEntry("001.png", CompressionLevel.Optimal);
+            using var s = entry.Open();
+            s.Write(new byte[2 * 1024 * 1024]);
+        }
+        var before = await File.ReadAllBytesAsync(path);
+        var writer = CreateWriter(new Dictionary<string, string?> { ["Tools:MaxUnpackedSizeMb"] = "1" });
+
+        var (ok, newPath, err) = await writer.ConvertToCbzAsync(path, SampleXml, CancellationToken.None);
+
+        Assert.False(ok);
+        Assert.Null(newPath);
+        Assert.Contains("MaxUnpackedSizeMb", err);
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task WriteCbt_OverUnpackLimit_IsRefused()
+    {
+        var page = new string('x', 2 * 1024 * 1024);
+        var path = await CreateCbtAsync(Path.Combine(_dir, "big.cbt"), ("001.png", page));
+        var writer = CreateWriter(new Dictionary<string, string?> { ["Tools:MaxUnpackedSizeMb"] = "1" });
+
+        var (ok, err) = await writer.WriteAsync(path, SampleXml, CancellationToken.None);
+
+        Assert.False(ok);
+        Assert.Contains("MaxUnpackedSizeMb", err);
+    }
+
+    [Fact]
+    public async Task ConvertToCbz_WithinUnpackLimit_Works()
+    {
+        var writer = CreateWriter(new Dictionary<string, string?> { ["Tools:MaxUnpackedSizeMb"] = "1" });
+        var path = CreateCbz(Path.Combine(_dir, "small.cbz"), ("001.png", null));
+
+        var (ok, _, err) = await writer.ConvertToCbzAsync(path, SampleXml, CancellationToken.None);
+
+        Assert.True(ok, err);
     }
 }

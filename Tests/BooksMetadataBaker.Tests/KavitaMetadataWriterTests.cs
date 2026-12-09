@@ -29,6 +29,25 @@ public class KavitaMetadataWriterTests
     };
 
     [Fact]
+    public async Task WriteAsync_Special_WritesSeriesJsonToTitleFolder()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            var specials = Directory.CreateDirectory(Path.Combine(dir, "Specials")).FullName;
+
+            await CreateWriter().WriteAsync(Path.Combine(specials, "My Series SP01.cbz"), Meta(), "Fallback");
+
+            Assert.True(File.Exists(Path.Combine(dir, "series.json")));
+            Assert.False(File.Exists(Path.Combine(specials, "series.json")));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task WriteAsync_CreatesSeriesJsonWithMappedFields()
     {
         var dir = CreateTempDir();

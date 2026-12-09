@@ -82,6 +82,61 @@
         sourceTabServer: 'Server-Volume',
         serverTag: 'Server'
       },
+      settings: {
+        open: "Einstellungen",
+        title: "Einstellungen",
+        close: "Schließen",
+        loading: "Einstellungen werden geladen…",
+        loadFailed: "Die Einstellungen konnten nicht geladen werden.",
+        needKey: "Gib zuerst den API-Schlüssel im Formular ein — die Einstellungen sind damit geschützt.",
+        forbidden: "Solange kein API-Schlüssel gesetzt ist, sind die Einstellungen nur aus dem lokalen Netzwerk erreichbar.",
+        intro: "Gespeicherte Werte haben Vorrang vor Umgebungsvariablen und appsettings.json und gelten sofort — ohne Neustart.",
+        groups: {
+          security: "Sicherheit",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "Metadatensuche"
+        },
+        labels: {
+          apiKey: "API-Schlüssel (schützt die App)",
+          anilistBaseUrl: "API-URL",
+          googleKey: "API-Schlüssel",
+          googleBaseUrl: "API-URL",
+          googleLang: "Spracheinschränkung (z. B. de)",
+          comicVineKey: "API-Schlüssel",
+          comicVineBaseUrl: "API-URL",
+          sourceOrder: "Reihenfolge der Quellen (AniList, GoogleBooks, ComicVine)",
+          cacheSeconds: "Metadaten-Cache (Sekunden, 0 = aus)"
+        },
+        source: {
+          file: "Aus appsettings.json (Standard).",
+          saved: "Auf dieser Seite gespeichert.",
+          env: "Aus der Umgebung ({env}) oder appsettings.json.",
+          unset: "Nicht gesetzt."
+        },
+        replace: "Gespeichert: {masked} — zum Ersetzen eintippen",
+        notSet: "Nicht gesetzt",
+        clear: "Löschen",
+        useDefault: "Standard verwenden",
+        undo: "Rückgängig",
+        willClear: "Wird beim Speichern entfernt; dann gilt wieder der Umgebungs-/Standardwert.",
+        apiKeyNote: "Nach dem Speichern verwendet dieser Browser den neuen Schlüssel automatisch.",
+        test: "Testen",
+        testing: "Teste…",
+        testOk: "Verbindung funktioniert",
+        testFail: "Keine Ergebnisse — Schlüssel oder URL prüfen",
+        dbPath: "Gespeichert in {path}",
+        save: "Einstellungen speichern",
+        saving: "Speichern…",
+        saved: "Einstellungen gespeichert",
+        nothing: "Nichts zu speichern",
+        invalid: "Einige Werte sind ungültig",
+        access: {
+          apiKey: "Durch den API-Schlüssel geschützt.",
+          localNetwork: "Kein API-Schlüssel gesetzt: Die Einstellungen sind nur aus dem lokalen Netzwerk erreichbar. Setze unten einen API-Schlüssel, um die ganze App zu schützen."
+        }
+      },
       server: {
         up: 'Ein Ordner höher',
         root: 'Stamm',

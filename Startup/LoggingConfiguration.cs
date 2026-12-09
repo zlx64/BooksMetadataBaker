@@ -29,9 +29,33 @@ public static class LoggingConfiguration
             config = config.WriteTo.Console();
 
         Log.Logger = config.CreateLogger();
+        WarnIfLogsInsideLibrary(builder.Configuration);
 
         builder.Host.UseSerilog();
 
         return builder;
+    }
+
+    // Log files inside the library are picked up by Kavita scans and listed
+    // in the server-file browser; point the File sink (or LOG_DIR) elsewhere.
+    private static void WarnIfLogsInsideLibrary(IConfiguration configuration)
+    {
+        var root = configuration["PdfLibrary:RootFolder"];
+        var logPath = configuration.GetSection("Serilog:WriteTo").GetChildren()
+            .Where(c => string.Equals(c["Name"], "File", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c["Args:path"])
+            .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
+        if (string.IsNullOrWhiteSpace(root) || logPath is null)
+            return;
+        try
+        {
+            var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (Path.GetFullPath(logPath).StartsWith(rootFull, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                Log.Warning("Log files are written inside the library folder ({LogPath}); set LOG_DIR or Serilog's File path outside {Root}", logPath, root);
+        }
+        catch (Exception)
+        {
+            // Malformed paths are reported by the sink itself.
+        }
     }
 }

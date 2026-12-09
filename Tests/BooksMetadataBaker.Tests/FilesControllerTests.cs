@@ -810,4 +810,142 @@ public class FilesControllerTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    // --- Move originals is available by default ---------------------------------
+
+    [Fact]
+    public async Task Process_MoveOriginalsWithoutApiKey_IsAllowedByDefault()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "f.cbz"), "x");
+            var processor = SuccessProcessor();
+            var controller = CreateController(processor, ConfigWith(root));
+
+            var result = await controller.Process(
+                new ServerFileRequest { Title = "T", Type = BookType.Manga, Path = "f.cbz", MoveOriginals = true },
+                CancellationToken.None);
+
+            Assert.IsType<OkObjectResult>(result);
+            Assert.True(processor.LastMoveOriginals);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // --- Symlink-aware containment -------------------------------------------
+
+    // Creating symlinks needs Developer Mode/admin on Windows; when the OS
+    // refuses, the test is a no-op (xunit v2 has no runtime skip).
+    private static bool TryCreateDirLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
+    public void ResolveUnderRoot_RejectsSymlinkPointingOutside()
+    {
+        var root = CreateTempDir();
+        var outside = CreateTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(outside, "secret.cbz"), "x");
+            if (!TestEnv.Has(TryCreateDirLink(Path.Combine(root, "escape"), outside), "symlink creation"))
+                return;
+
+            Assert.Null(FilesController.ResolveUnderRoot(root, "escape", out var error));
+            Assert.NotNull(error);
+            Assert.Null(FilesController.ResolveUnderRoot(root, "escape/secret.cbz", out _));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveUnderRoot_AllowsSymlinkPointingInside()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            var inner = Path.Combine(root, "inner");
+            Directory.CreateDirectory(inner);
+            File.WriteAllText(Path.Combine(inner, "a.cbz"), "x");
+            if (!TestEnv.Has(TryCreateDirLink(Path.Combine(root, "alias"), inner), "symlink creation"))
+                return;
+
+            Assert.NotNull(FilesController.ResolveUnderRoot(root, "alias/a.cbz", out var error));
+            Assert.Null(error);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Process_ImageFolderWithLinkOutsideRoot_Returns400()
+    {
+        var root = CreateTempDir();
+        var outside = CreateTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(outside, "02.jpg"), "x");
+            var folder = Path.Combine(root, "images");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "01.jpg"), "x");
+            try
+            {
+                File.CreateSymbolicLink(Path.Combine(folder, "02.jpg"), Path.Combine(outside, "02.jpg"));
+            }
+            catch (Exception)
+            {
+                TestEnv.Has(false, "symlink creation");
+                return; // symlinks not permitted here
+            }
+            var processor = SuccessProcessor();
+            var controller = CreateController(processor, ConfigWith(root));
+
+            var result = await controller.Process(
+                new ServerFileRequest { Title = "T", Type = BookType.Manga, Path = "images" },
+                CancellationToken.None);
+
+            Assert.IsType<BadRequestObjectResult>(result);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IsContained_PlainPaths()
+    {
+        var root = CreateTempDir();
+        try
+        {
+            Assert.True(FilesController.IsContained(root, Path.Combine(root, "a", "b.cbz")));
+            Assert.True(FilesController.IsContained(root, root));
+            Assert.False(FilesController.IsContained(root, Path.GetTempPath()));
+            Assert.False(FilesController.IsContained(root, root + "-sibling"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

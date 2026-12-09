@@ -34,4 +34,5 @@ public readonly record struct SidecarSummary(
     bool Success,
     string? Errors,
     bool MetadataApplied,
-    bool GhostscriptRan);
+    bool GhostscriptRan,
+    string? SourceFileName = null);

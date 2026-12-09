@@ -29,7 +29,7 @@ public class ServerFileProcessingTests
             return Task.FromResult<IReadOnlyList<EBookMetadataAttemptResult>>(
                 [new EBookMetadataAttemptResult(filePath, EBookMetadataAttemptStage.Direct, true, null, false, false, [])]);
         }
-        public void WriteSidecarSummary(string filePath, IDictionary<string, string> metadata, string fallbackTitle, bool success, string? errors, bool metadataApplied, bool ghostscriptRan)
+        public void WriteSidecarSummary(string filePath, IDictionary<string, string> metadata, string fallbackTitle, bool success, string? errors, bool metadataApplied, bool ghostscriptRan, string? sourceFileName = null)
         {
         }
     }

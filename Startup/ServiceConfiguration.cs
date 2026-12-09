@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using BooksMetadataBaker.Services.Comic;
 using Microsoft.AspNetCore.Http.Features;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace BooksMetadataBaker.Startup;
@@ -11,6 +12,9 @@ namespace BooksMetadataBaker.Startup;
 /// </summary>
 public static class ServiceConfiguration
 {
+    /// <summary>Name of the per-client-IP upload rate-limit policy.</summary>
+    public const string UploadPolicy = "upload";
+
     /// <summary>
     /// Registers all application services.
     /// </summary>
@@ -53,29 +57,38 @@ public static class ServiceConfiguration
         services.AddScoped<IMetadataSource>(sp => sp.GetRequiredService<GoogleBooksService>());
         services.AddScoped<IMetadataSource>(sp => sp.GetRequiredService<ComicVineService>());
 
-        // Rate limiting
+        // Rate limiting: one fixed window per client IP. RemoteIpAddress is the
+        // proxy-supplied client address when RateLimiting:TrustProxyHeaders
+        // enables the forwarded-headers middleware (it runs before the limiter).
+        var permitLimit = ConfigValues.ReadPositiveInt(configuration, "RateLimiting:UploadPermitLimit", 50);
+        var windowSeconds = ConfigValues.ReadPositiveInt(configuration, "RateLimiting:UploadWindowSeconds", 60);
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            var windowSeconds = int.Parse(configuration["RateLimiting:UploadWindowSeconds"] ?? "60", NumberStyles.Integer, CultureInfo.InvariantCulture);
 
-            // Rejections carry Retry-After (seconds until the fixed window resets)
-            // plus a JSON body so clients can back off and retry automatically.
+            // Rejections carry Retry-After (seconds until this client's window
+            // resets, as reported by the limiter) plus a JSON body so clients
+            // can back off and retry automatically.
             options.OnRejected = async (ctx, ct) =>
             {
                 var response = ctx.HttpContext.Response;
                 response.StatusCode = StatusCodes.Status429TooManyRequests;
-                var remaining = windowSeconds - (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() % windowSeconds);
+                var remaining = ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+                    ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+                    : windowSeconds;
                 response.Headers.RetryAfter = remaining.ToString(CultureInfo.InvariantCulture);
                 await response.WriteAsJsonAsync(new { error = "Rate limit exceeded", retryAfterSeconds = remaining }, ct);
             };
 
-            options.AddFixedWindowLimiter("upload", o =>
-            {
-                o.PermitLimit = int.Parse(configuration["RateLimiting:UploadPermitLimit"] ?? "50", NumberStyles.Integer, CultureInfo.InvariantCulture);
-                o.Window = TimeSpan.FromSeconds(windowSeconds);
-                o.QueueLimit = 0;
-            });
+            options.AddPolicy(UploadPolicy, ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = permitLimit,
+                        Window = TimeSpan.FromSeconds(windowSeconds),
+                        QueueLimit = 0
+                    }));
         });
 
         // Application Services
@@ -85,6 +98,9 @@ public static class ServiceConfiguration
         services.AddScoped<IUploadProcessingService, UploadProcessingService>();
         services.AddSingleton<IArchiveComicInfoWriter, ArchiveComicInfoWriter>();
         services.AddSingleton<IComicMetadataUpdater, ComicMetadataUpdater>();
+
+        // GET /health (see HealthChecks)
+        services.AddAppHealthChecks();
 
         return services;
 

@@ -13,6 +13,10 @@ public class KavitaMetadataWriter(ILogger<KavitaMetadataWriter> logger) : IKavit
     {
         var dir = Path.GetDirectoryName(filePath);
         if (dir is null) return;
+        // Specials live in <Title>/Specials/; the series file belongs to the title folder.
+        if (string.Equals(Path.GetFileName(dir), "Specials", StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(dir) is { } titleDir)
+            dir = titleDir;
 
         var kavitaPath = Path.Combine(dir, "series.json");
         var title = MetadataHelpers.GetFirst(metadata, fallbackTitle, "Title", "TitleRomaji", "TitleEnglish", "TitleNative");

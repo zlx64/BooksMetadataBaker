@@ -83,6 +83,61 @@
         serverTag: 'server',
         chooseImageFolder: 'Choose an image folder'
       },
+      settings: {
+        open: "Settings",
+        title: "Settings",
+        close: "Close",
+        loading: "Loading settings…",
+        loadFailed: "Could not load the settings.",
+        needKey: "Enter the API key in the form first — the settings are protected by it.",
+        forbidden: "Settings can only be opened from the local network until an API key is set.",
+        intro: "Saved values override environment variables and appsettings.json and apply immediately — no restart needed.",
+        groups: {
+          security: "Security",
+          anilist: "AniList",
+          googleBooks: "Google Books",
+          comicVine: "ComicVine",
+          metadata: "Metadata lookup"
+        },
+        labels: {
+          apiKey: "API key (protects the app)",
+          anilistBaseUrl: "API URL",
+          googleKey: "API key",
+          googleBaseUrl: "API URL",
+          googleLang: "Language restriction (e.g. en)",
+          comicVineKey: "API key",
+          comicVineBaseUrl: "API URL",
+          sourceOrder: "Source order (AniList, GoogleBooks, ComicVine)",
+          cacheSeconds: "Metadata cache (seconds, 0 = off)"
+        },
+        source: {
+          file: "From appsettings.json (default).",
+          saved: "Saved on this page.",
+          env: "From the environment ({env}) or appsettings.json.",
+          unset: "Not set."
+        },
+        replace: "Saved: {masked} — type to replace",
+        notSet: "Not set",
+        clear: "Clear",
+        useDefault: "Use default",
+        undo: "Undo",
+        willClear: "Will be removed on save; the environment/default value applies again.",
+        apiKeyNote: "After saving, this browser uses the new key automatically.",
+        test: "Test",
+        testing: "Testing…",
+        testOk: "Connection works",
+        testFail: "No results — check the key or URL",
+        dbPath: "Stored in {path}",
+        save: "Save settings",
+        saving: "Saving…",
+        saved: "Settings saved",
+        nothing: "Nothing to save",
+        invalid: "Some values are not valid",
+        access: {
+          apiKey: "Protected by the API key.",
+          localNetwork: "No API key is set: settings are reachable from the local network only. Set an API key below to protect the whole app."
+        }
+      },
       server: {
         up: 'Up one folder',
         root: 'root',
