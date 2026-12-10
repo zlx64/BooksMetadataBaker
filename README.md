@@ -1,9 +1,9 @@
 ﻿# Books Metadata Baker
 
-[![CI](https://github.com/zlx64/BooksMetadataBaker/actions/workflows/ci.yml/badge.svg)](https://github.com/zlx64/BooksMetadataBaker/actions/workflows/ci.yml)
-
-![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)
-![License](https://img.shields.io/github/license/zlx64/BooksMetadataBaker)
+[![CI](https://img.shields.io/github/actions/workflow/status/zlx64/BooksMetadataBaker/ci.yml?branch=main&label=CI)](https://github.com/zlx64/BooksMetadataBaker/actions/workflows/ci.yml?query=branch%3Amain)
+[![Last commit](https://img.shields.io/github/last-commit/zlx64/BooksMetadataBaker/main)](https://github.com/zlx64/BooksMetadataBaker/commits/main)
+[![.NET 11](https://img.shields.io/badge/.NET-11.0-512BD4)](https://dotnet.microsoft.com/download/dotnet/11.0)
+[![License](https://img.shields.io/github/license/zlx64/BooksMetadataBaker)](LICENSE)
 
 A self-hosted web app that prepares ebooks (PDF, EPUB) and comic archives (CBZ, CBR, CB7, CBT) for [Kavita](https://www.kavitareader.com/). It looks up metadata on AniList, Google Books and ComicVine, embeds it into the files, and saves them under Kavita-friendly names and folders.
 

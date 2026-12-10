@@ -32,3 +32,8 @@ updates:
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
+    # A new major .NET image needs the app retargeted too (TargetFramework,
+    # CI DOTNET_VERSION, Microsoft.* packages), so do those upgrades by hand.
+    ignore:
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
